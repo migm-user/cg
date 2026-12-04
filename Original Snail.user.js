@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.9.5
+// @version      1.9.6
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.9.5', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.9.6', KEY = 'snail-in-cherry.settings.v1';
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
   const COLS = 20, ROWS = 10, CAPACITY = 98;
@@ -644,10 +644,12 @@
     }).map(slot=>({slotId:slot.slotId,stamp:growSlotStamp(slot)}));
   }
   function cleanserFruitSelected(fruit,catalog,selection,mode='selected') {
-    const weather=cleanserMutations(catalog),chosen=Object.keys(selection).filter(id=>selection[id] && weather.has(id));
-    if(!Array.isArray(fruit?.mutations) || !chosen.length)return false;
-    const matches=fruit.mutations.some(id=>chosen.includes(id));
-    return mode==='other'?!matches:matches;
+    return cleanserSelectedMutations(fruit,catalog,selection,mode).length>0;
+  }
+  function cleanserSelectedMutations(fruit,catalog,selection,mode='selected') {
+    const weather=cleanserMutations(catalog);
+    if(!Array.isArray(fruit?.mutations)||!Object.keys(selection).some(id=>selection[id]&&weather.has(id)))return [];
+    return fruit.mutations.filter(id=>weather.has(id)&&(mode==='other'?selection[id]!==true:selection[id]===true));
   }
   const cleanserCount=(data,toolId='CropCleanser')=>(data.inventory?.items || []).reduce((n,item)=>n+(item?.itemType==='Tool' && item.toolId===toolId?quantity(item):0),0);
   function cleanserAvailable(data,toolId='CropCleanser') {
@@ -663,16 +665,23 @@
     return catalog.mutations?.[id]?.group ?? (WEATHER_MUTATIONS.includes(id)
       ? (['Dawnlit','Dawncharged','Ambershine','Ambercharged'].includes(id)?'Lunar':'Hydro') : null);
   }
-  function cleanserPlan(data,mutations,catalog) {
-    const groups=[...new Set(mutations.map(id=>cleanserGroup(id,catalog)))];
-    if(groups.some(group=>!CLEANSER_GROUPS.CropCleanser.includes(group)))throw Error('세정할 변이의 종류를 확인할 수 없습니다.');
-    try {cleanserAvailable(data);return ['CropCleanser'];}
-    catch(cropError) {
-      const alternatives=['HydroCleanser','LunarCleanser'].filter(tool=>groups.includes(CLEANSER_GROUPS[tool][0]));
-      try{for(const tool of alternatives)cleanserAvailable(data,tool);}
-      catch(error){throw Error(`${cropError.message} · ${error.message}`);}
-      return alternatives;
+  function cleanserPlan(data,mutations,catalog,selected) {
+    const wanted=new Set(selected),tools=[],errors=[];
+    let remaining=[...mutations];
+    for(const toolId of ['HydroCleanser','LunarCleanser','CropCleanser']) {
+      const removed=remaining.filter(id=>CLEANSER_GROUPS[toolId].includes(cleanserGroup(id,catalog)));
+      if(!removed.some(id=>wanted.has(id))||removed.some(id=>!wanted.has(id)))continue;
+      try{cleanserAvailable(data,toolId);}
+      catch(error){errors.push(error.message);continue;}
+      tools.push(toolId);remaining=remaining.filter(id=>!removed.includes(id));
     }
+    if(remaining.some(id=>wanted.has(id))) {
+      // None of these group-based tools may remove a mutation the user kept.
+      const blocked=remaining.some(id=>wanted.has(id)&&remaining.some(other=>!wanted.has(other)&&cleanserGroup(other,catalog)===cleanserGroup(id,catalog)));
+      if(blocked)return null;
+      throw Error(errors.join(' · ')||'남길 변이를 보호할 수 있는 세정제가 없습니다.');
+    }
+    return tools;
   }
   function potTargets(data,catalog,selection,mode,direction='좌') {
     const tiles=data.garden?.tileObjects || {};
@@ -1212,7 +1221,7 @@
     return `게임 요청 거부: ${detail}`;
   }
   const exported = {journalOrder,inventoryCropGroups,FRUIT_MONITOR_CONDITION_DEFAULTS,fruitMonitorConditions,fruitMonitorSnapshot,fruitMetricComplete,fruitMetricState,fruitMonitorCardPlan,inspectFruit, foodAllowed,foodLocked,foodLockKey,lockedFoodAllowed,defaultRooms,roomShortcut,feedChoiceKeys,feedBulkState,setFeedChoices,cleanserFruitSelected,cleanserMutations,growSlotStamp,cleanserTargets,cleanserCount,cleanserAvailable,potGroup,journalPlants,potTilePosition,standingPlantSlot,isPotPlant,potPlantStamp,potTargets,planterCount,planterAvailable,settingsFrom,parseSettings,defaults,orderedTiles,applyPatches,mySlot,accountKey,maxStrength,saleReason,readyEgg,stock,purchaseRecord,shopViewMode,GameLink,NativeGameTeams,members,activeIds,sameIds,webhookURL,purchaseCapacity,storagePlan,hungerPercent,hungryStage,petFoodGroups,chooseFood };
-  Object.assign(exported,{inventoryPins,inventoryBagCount,acquiredOutsideBag,purchaseBudget,eggStamp,eggTaps,gainedHatchPet,decorStandingCell,decorPickupTargets,unprotectedProduce,supplementCatalog,journalRewardTargets});
+  Object.assign(exported,{inventoryPins,inventoryBagCount,acquiredOutsideBag,purchaseBudget,eggStamp,eggTaps,gainedHatchPet,decorStandingCell,decorPickupTargets,unprotectedProduce,supplementCatalog,journalRewardTargets,cleanserSelectedMutations,cleanserPlan});
   if (typeof module === 'object' && module.exports) { module.exports = exported; return; }
   const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   if (page.__SNAIL_IN_CHERRY__) return;
@@ -1870,7 +1879,9 @@
           if(!plantMeta)throw Error('작물 정보 확인 대기');
           if(plantMeta.harvestType!=='Single' && (!finite(current.maturedAt) || current.maturedAt>(game.serverNow() ?? Date.now())))
             throw Error('아직 성장 중인 작물에는 세정제를 사용할 수 없습니다.');
-          const tools=cleanserPlan(data,fruit.mutations.filter(id=>weather.has(id)),catalog);
+          const selected=cleanserSelectedMutations(fruit,catalog,selection,mode);
+          const tools=cleanserPlan(data,fruit.mutations,catalog,selected);
+          if(tools===null){skipped++;continue;}
           let expected=[...fruit.mutations].sort(),used=0;
           try{
             for(const toolId of tools) {
@@ -1896,7 +1907,7 @@
         }
         checkJob(job);
       }catch(error){throw Error(`변이 지우기 ${done}개 확인 · ${error.message}`);}
-      report(`변이 지우기 완료 · 열매 ${done}개${preserved?` · 보존 ${preserved}개 제외`:''}${skipped?` · 변경·조건 제외 ${skipped}개`:''} · Gold·Rainbow 유지`);
+      report(`변이 지우기 완료 · 열매 ${done}개${preserved?` · 보존 ${preserved}개 제외`:''}${skipped?` · 변경·조건·변이 보호 제외 ${skipped}개`:''} · Gold·Rainbow 유지`);
     });
   }
   function potSelection(mode) {
@@ -2454,11 +2465,11 @@
   }
 
   function renderCleanse() {
-    content.append(el('p',{text:'서 있는 작물의 열매를 하나씩 판정합니다. 메뉴의 지우기는 켜 둔 변이가 하나라도 포함된 열매만 처리합니다. 다른 열매는 유지됩니다.'}),
-      el('small',{text:'예를 들어 Frozen을 켜면 Frozen이 있는 열매의 날씨 변이를 모두 지웁니다. Gold와 Rainbow에는 영향이 없습니다.'}));
-    const actions=el('div',{class:'pot-actions'},button('선택 변이가 있는 열매 지우기',()=>cleanseStanding('selected'),'primary'),button('선택 변이가 없는 열매 지우기',()=>cleanseStanding('other')));
+    content.append(el('p',{text:'서 있는 작물에서 켜 둔 변이만 지웁니다. 메뉴의 지우기도 같은 설정을 사용합니다.'}),
+      el('small',{text:'Frozen만 켜면 Frozen을 지우고 같은 열매의 Dawnlit은 남깁니다. 제외 버튼은 켜 둔 변이를 남기고 나머지 날씨 변이를 지웁니다. Gold와 Rainbow에는 영향이 없습니다.'}));
+    const actions=el('div',{class:'pot-actions'},button('선택한 변이 지우기',()=>cleanseStanding('selected'),'primary'),button('선택 제외한 변이 지우기',()=>cleanseStanding('other')));
     for(const control of actions.querySelectorAll('button'))control.disabled=!!running;
-    content.append(actions,el('small',{text:'제외 버튼은 켜 둔 변이가 있는 열매를 보호합니다. 인벤토리의 잠기지 않은 Crop Cleanser를 우선 사용하고, 없으면 기상은 Hydro Cleanser, 달 변이는 Lunar Cleanser를 사용합니다. 필요한 세정제가 모두 있어야 해당 열매를 처리합니다. 보존된 열매는 제외합니다.'}));
+    content.append(actions,el('small',{text:'Hydro Cleanser → Lunar Cleanser → Crop Cleanser 순서로 사용합니다. 세정제는 기상·달 그룹 단위로 작동합니다. 남길 변이까지 제거되는 경우 해당 도구를 사용하지 않으며, 같은 그룹의 변이를 구분할 수 없으면 그 열매는 건너뜁니다. 잠긴 세정제와 보존된 열매는 제외합니다.'}));
     for(const id of cleanserMutations(catalog)) {
       const name=catalog.mutations?.[id]?.name || id;
       const toggle=switchFor(!!settings.cleanse.selected[id],on=>settings.cleanse.selected[id]=on,`${name} 변이 선택`);
