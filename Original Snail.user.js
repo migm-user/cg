@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.9.3
+// @version      1.9.5
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.9.3', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.9.5', KEY = 'snail-in-cherry.settings.v1';
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
   const COLS = 20, ROWS = 10, CAPACITY = 98;
@@ -43,10 +43,48 @@
   const choiceKey = item => `${item.itemType}:${itemId(item)}`;
   // Public /data verified 2026-09-27 (v1294); used only when catalog fields are absent.
   const TOOL_LIMIT_FALLBACK = {
-    WateringCan:99,CropCleanser:99,ChilledPotion:99,FrozenPotion:99,
+    WateringCan:99,CropCleanser:199,ChilledPotion:99,FrozenPotion:99,
     ReplenishPotion:99,XPPotion:99,RainbowPotion:99,
     WetPotion:1,DawnlitPotion:1,AmberlitPotion:1,GoldPotion:1,Shovel:1,Camera:1
   };
+  const CLEANSER_GROUPS={CropCleanser:['Hydro','Lunar'],HydroCleanser:['Hydro'],LunarCleanser:['Lunar']};
+  // v2198 introduced these tools before the public /data extractor caught up.
+  const WEATHER_TOOL_RELEASE=[
+    ['HydroCleanser','Hydro Cleanser',1000000,'Rare','Tool'],
+    ['LunarCleanser','Lunar Cleanser',10000000,'Legendary','Tool'],
+    ['WetPotion','Wet Potion',100000,'Common','Rain','Wet'],
+    ['ChilledPotion','Chilled Potion',150000,'Uncommon','Snow','Chilled'],
+    ['FrozenPotion','Frozen Potion',800000,'Mythic','Snow','Frozen'],
+    ['ThunderstruckPotion','Thunderstruck Potion',600000,'Rare','Thunder','Thunderstruck'],
+    ['ThunderchargedPotion','Thundercharged Potion',70000000,'Divine','Thunder','Thundercharged'],
+    ['DawnlitPotion','Dawnlit Potion',400000,'Rare','Dawn','Dawnlit'],
+    ['DawnboundPotion','Dawnbound Potion',75000000,'Divine','Dawn','Dawncharged'],
+    ['AmberlitPotion','Amberlit Potion',1000000,'Mythic','Amber','Ambershine'],
+    ['AmberboundPotion','Amberbound Potion',100000000,'Divine','Amber','Ambercharged'],
+    ['GoldPotion','Gold Potion',250000000,'Divine','Tool','Gold']
+  ];
+  function supplementCatalog(data) {
+    const items={...data.items},decor={...data.decor};
+    const releasePresent=['HydroCleanser','LunarCleanser','ThunderstruckPotion','ThunderchargedPotion','DawnboundPotion','AmberboundPotion']
+      .every(id=>finite(items[id]?.coinPrice));
+    for(const [id,name,coinPrice,rarity,shop,grantedMutation] of WEATHER_TOOL_RELEASE) {
+      const entry=items[id];
+      const fallback={name,coinPrice,rarity,eligibleShops:[shop],maxInventoryQuantity:99,isOneTimePurchase:false,
+        sprite:`${API}/assets/sprites/items/${id}.png?v=2315`,
+        ...(grantedMutation?{grantedMutation}:{clearsMutationGroups:CLEANSER_GROUPS[id]})};
+      items[id]=releasePresent?{...fallback,...entry}:{...entry,...fallback};
+    }
+    const shack=decor.ToolShack;
+    if(shack?.baseCapacitySlots===10) {
+      const upgrades=[...shack.upgrades || []];
+      let capacity=upgrades.at(-1)?.toCapacitySlots ?? shack.baseCapacitySlots;
+      if([10,15,20,25,30,35,40,45].includes(capacity)) {
+        for(;capacity<50;capacity+=5)upgrades.push({fromCapacitySlots:capacity,toCapacitySlots:capacity+5});
+        decor.ToolShack={...shack,upgrades};
+      }
+    }
+    return {...data,items,decor};
+  }
   // v1864: ring pins for ordinary stacks refer to items; Camera/Shovel may exist
   // only as a ring pin. Never count an ordinary stack twice or use stored food.
   function inventoryPins(inventory) {
@@ -484,6 +522,18 @@
     }
     const ranks=cache[type];return [...new Set(ids)].sort((a,b)=>(ranks.get(a)??Infinity)-(ranks.get(b)??Infinity)||a.localeCompare(b));
   }
+  function journalRewardTargets(journal,catalog) {
+    const targets=[];
+    for(const [section,source,milestones] of [['produce',catalog.plants,[5,10]],['pets',catalog.pets,[2,4]]]) {
+      for(const [speciesId,page] of Object.entries(journal?.[section] || {})) {
+        if(!Object.hasOwn(source || {},speciesId)||!Array.isArray(page?.variantsLogged)||
+          (page.milestonesClaimed!==undefined&&!Array.isArray(page.milestonesClaimed)))continue;
+        for(const milestone of milestones)if(page.variantsLogged.length>=milestone&&!page.milestonesClaimed?.includes(milestone))
+          targets.push({section,speciesId,milestone});
+      }
+    }
+    return targets;
+  }
   function inventoryCropGroups(inventory,catalog) {
     const groups=new Map();
     for(const item of inventory?.items || []) {
@@ -599,14 +649,30 @@
     const matches=fruit.mutations.some(id=>chosen.includes(id));
     return mode==='other'?!matches:matches;
   }
-  const cleanserCount=data=>(data.inventory?.items || []).reduce((n,item)=>n+(item?.itemType==='Tool' && item.toolId==='CropCleanser'?quantity(item):0),0);
-  function cleanserAvailable(data) {
-    const first=(data.inventory?.items || []).find(item=>item?.itemType==='Tool' && item.toolId==='CropCleanser' && quantity(item)>0);
-    if(!first)throw Error('Crop Cleanser 부족 · 인벤토리에 세정제가 필요합니다.');
+  const cleanserCount=(data,toolId='CropCleanser')=>(data.inventory?.items || []).reduce((n,item)=>n+(item?.itemType==='Tool' && item.toolId===toolId?quantity(item):0),0);
+  function cleanserAvailable(data,toolId='CropCleanser') {
+    const name=toolId.replace('Cleanser',' Cleanser');
+    const first=(data.inventory?.items || []).find(item=>item?.itemType==='Tool' && item.toolId===toolId && quantity(item)>0);
+    if(!first)throw Error(`${name} 부족 · 인벤토리에 세정제가 필요합니다.`);
     const locks=data.inventory?.favoritedItemIds;
-    if(!Array.isArray(locks))throw Error('Crop Cleanser 잠금 정보 확인 대기');
-    if(foodLocked(data.inventory,first) || locks.includes(first.toolId))throw Error('Crop Cleanser 잠금 · 사용할 세정제의 잠금을 해제하세요.');
+    if(!Array.isArray(locks))throw Error(`${name} 잠금 정보 확인 대기`);
+    if(foodLocked(data.inventory,first))throw Error(`${name} 잠금 · 사용할 세정제의 잠금을 해제하세요.`);
     return first;
+  }
+  function cleanserGroup(id,catalog) {
+    return catalog.mutations?.[id]?.group ?? (WEATHER_MUTATIONS.includes(id)
+      ? (['Dawnlit','Dawncharged','Ambershine','Ambercharged'].includes(id)?'Lunar':'Hydro') : null);
+  }
+  function cleanserPlan(data,mutations,catalog) {
+    const groups=[...new Set(mutations.map(id=>cleanserGroup(id,catalog)))];
+    if(groups.some(group=>!CLEANSER_GROUPS.CropCleanser.includes(group)))throw Error('세정할 변이의 종류를 확인할 수 없습니다.');
+    try {cleanserAvailable(data);return ['CropCleanser'];}
+    catch(cropError) {
+      const alternatives=['HydroCleanser','LunarCleanser'].filter(tool=>groups.includes(CLEANSER_GROUPS[tool][0]));
+      try{for(const tool of alternatives)cleanserAvailable(data,tool);}
+      catch(error){throw Error(`${cropError.message} · ${error.message}`);}
+      return alternatives;
+    }
   }
   function potTargets(data,catalog,selection,mode,direction='좌') {
     const tiles=data.garden?.tileObjects || {};
@@ -1058,7 +1124,7 @@
           if(index>=0)attempt.touched ||= patches.some(p=>p.path==='' || p.path==='/child' || p.path==='/child/data' || p.path==='/child/data/userSlots' || p.path===prefix || p.path===prefix+'/data' || p.path===prefix+'/data/petSlots' || p.path.startsWith(prefix+'/data/petSlots/'));
         }
         const identityChanged=patches.some(p=>/^\/data(?:\/players(?:\/|$)|$)/.test(p.path) || /^\/child\/data\/userSlots\/\d+(?:\/data)?\/(id|userId|playerId|discordUserId|databaseUserId)(?:\/|$)/.test(p.path));
-        const relevant=identityChanged || patches.some(p=>p.path==='' || /^\/child(?:\/data)?$/.test(p.path) || /^\/child\/data\/shops(?:\/|$)/.test(p.path) || /^\/child\/data\/userSlots(?:\/\d+(?:\/data)?)?$/.test(p.path) || /^\/child\/data\/userSlots\/\d+\/data\/(inventory|garden|petTeams|petSlots|coinsCount|shopPurchases)(?:\/|$)/.test(p.path));
+        const relevant=identityChanged || patches.some(p=>p.path==='' || /^\/child(?:\/data)?$/.test(p.path) || /^\/child\/data\/shops(?:\/|$)/.test(p.path) || /^\/child\/data\/userSlots(?:\/\d+(?:\/data)?)?$/.test(p.path) || /^\/child\/data\/userSlots\/\d+\/data\/(inventory|garden|journal|petTeams|petSlots|coinsCount|magicDustCount|shopPurchases)(?:\/|$)/.test(p.path));
         if(relevant) {
           const shopsChanged=identityChanged || patches.some(p=>p.path==='' || /^\/child(?:\/data)?$/.test(p.path) || /^\/child\/data\/shops(?:\/|$)/.test(p.path) || /^\/child\/data\/userSlots(?:\/\d+(?:\/data)?)?$/.test(p.path) || /\/shopPurchases(?:\/|$)/.test(p.path));
           const events=shopsChanged?this.observeShops():{restocked:[],eggPurchases:[]};
@@ -1146,7 +1212,7 @@
     return `게임 요청 거부: ${detail}`;
   }
   const exported = {journalOrder,inventoryCropGroups,FRUIT_MONITOR_CONDITION_DEFAULTS,fruitMonitorConditions,fruitMonitorSnapshot,fruitMetricComplete,fruitMetricState,fruitMonitorCardPlan,inspectFruit, foodAllowed,foodLocked,foodLockKey,lockedFoodAllowed,defaultRooms,roomShortcut,feedChoiceKeys,feedBulkState,setFeedChoices,cleanserFruitSelected,cleanserMutations,growSlotStamp,cleanserTargets,cleanserCount,cleanserAvailable,potGroup,journalPlants,potTilePosition,standingPlantSlot,isPotPlant,potPlantStamp,potTargets,planterCount,planterAvailable,settingsFrom,parseSettings,defaults,orderedTiles,applyPatches,mySlot,accountKey,maxStrength,saleReason,readyEgg,stock,purchaseRecord,shopViewMode,GameLink,NativeGameTeams,members,activeIds,sameIds,webhookURL,purchaseCapacity,storagePlan,hungerPercent,hungryStage,petFoodGroups,chooseFood };
-  Object.assign(exported,{inventoryPins,inventoryBagCount,acquiredOutsideBag,purchaseBudget,eggStamp,eggTaps,gainedHatchPet,decorStandingCell,decorPickupTargets,unprotectedProduce});
+  Object.assign(exported,{inventoryPins,inventoryBagCount,acquiredOutsideBag,purchaseBudget,eggStamp,eggTaps,gainedHatchPet,decorStandingCell,decorPickupTargets,unprotectedProduce,supplementCatalog,journalRewardTargets});
   if (typeof module === 'object' && module.exports) { module.exports = exported; return; }
   const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   if (page.__SNAIL_IN_CHERRY__) return;
@@ -1158,7 +1224,7 @@
     settings=saved==null?(previousCatalog?settingsFrom({},{legacy:true}):defaults()):settingsFrom(saved,{legacy:true});
     GM_setValue(KEY,settings);
   } catch { settings = defaults(); }
-  let catalog = {}, catalogAt = 0, catalogPromise = null, catalogRetryAt = 0, catalogETag = '', running = null, status = '게임 연결 대기', view = 'home';
+  let catalog = supplementCatalog({}), catalogSource=null,catalogAt = 0, catalogPromise = null, catalogRetryAt = 0, catalogETag = '', running = null, status = '게임 연결 대기', view = 'home';
   let liveInfo={},liveAt=0,livePromise=null,liveRetryAt=0,homePage=0;
   const skinsAPI=()=>page.__SNAIL_WITH_SKINS__;
   function syncSkinsControl() {
@@ -1224,7 +1290,7 @@
   const CATALOG_KEY='snail-in-cherry.catalog.v1';
   try {
     const cached=GM_getValue(CATALOG_KEY,null);
-    if(cached?.data?.eggs && cached.data.pets) {catalog=cached.data;catalogAt=Number(cached.at)||0;catalogETag=typeof cached.etag==='string'?cached.etag:'';}
+    if(cached?.data?.eggs && cached.data.pets) {catalogSource=cached.data;catalog=supplementCatalog(catalogSource);catalogAt=cached.scriptVersion===VERSION?Number(cached.at)||0:0;catalogETag=typeof cached.etag==='string'?cached.etag:'';}
   }catch{}
   function loadCatalog() {
     if(catalogPromise)return catalogPromise;
@@ -1234,13 +1300,13 @@
   async function fetchCatalog() {
     try {
       const response = await request(`${API}/data`,{headers:catalogETag?{'If-None-Match':catalogETag}:{}});
-      if(response.status===304) { catalogAt=Date.now();GM_setValue(CATALOG_KEY,{at:catalogAt,etag:catalogETag,data:catalog});return; }
+      if(response.status===304) { catalogAt=Date.now();GM_setValue(CATALOG_KEY,{at:catalogAt,etag:catalogETag,scriptVersion:VERSION,data:catalogSource});return; }
       if (response.status !== 200) throw Error('이미지·품목 API 응답 오류');
       const data = JSON.parse(response.responseText);
       if (['plants','items','decor','eggs','pets'].some(key=>!data?.[key] || typeof data[key]!=='object' || Array.isArray(data[key]))) throw Error('품목 API 일부 누락 · 기존 캐시 유지');
-      catalog = data; catalogAt = Date.now();catalogRetryAt=0;
+      catalogSource=data;catalog = supplementCatalog(data); catalogAt = Date.now();catalogRetryAt=0;
       catalogETag=String(response.responseHeaders||'').match(/^etag:\s*(.+)$/im)?.[1]?.trim()||'';
-      GM_setValue(CATALOG_KEY,{at:catalogAt,etag:catalogETag,data:catalog});syncEggs();syncSkinsCatalog();observeFeed();schedulePaint();
+      GM_setValue(CATALOG_KEY,{at:catalogAt,etag:catalogETag,scriptVersion:VERSION,data:catalogSource});syncEggs();syncSkinsCatalog();observeFeed();schedulePaint();
     } catch (error) { catalogRetryAt=Date.now()+60000;report(error.message); }
   }
   function loadLive() {
@@ -1803,16 +1869,29 @@
           const plantMeta=catalog.plants?.[current.species]?.plant;
           if(!plantMeta)throw Error('작물 정보 확인 대기');
           if(plantMeta.harvestType!=='Single' && (!finite(current.maturedAt) || current.maturedAt>(game.serverNow() ?? Date.now())))
-            throw Error('아직 성장 중인 작물에는 Crop Cleanser를 사용할 수 없습니다.');
-          cleanserAvailable(data);
-          const before=cleanserCount(data),keep=fruit.mutations.filter(id=>!weather.has(id)).sort();
-          report(`변이 지우는 중… ${done}/${targets.length}`);
-          await game.command('CropCleanser',{tileObjectIdx:slot,growSlotIdx:target.slotId},next=> {
-            const plant=garden(next)[slot],after=plant?.slots?.find(s=>s?.slotId===target.slotId);
-            if(potPlantStamp(plant)!==plantStamp || growSlotStamp(after)!==target.stamp)throw Error('대상 작물 또는 열매가 바뀌어 중단했습니다.');
-            return Array.isArray(after.mutations) &&
-              !after.mutations.some(id=>weather.has(id)) && sameIds([...after.mutations].sort(),keep) && cleanserCount(next)<before;
-          },12000,{stateConfirms:true});
+            throw Error('아직 성장 중인 작물에는 세정제를 사용할 수 없습니다.');
+          const tools=cleanserPlan(data,fruit.mutations.filter(id=>weather.has(id)),catalog);
+          let expected=[...fruit.mutations].sort(),used=0;
+          try{
+            for(const toolId of tools) {
+              checkJob(job);
+              if(currentStandingSlot()!==slot)throw Error('위치가 바뀌어 중단했습니다.');
+              const state=game.data(),plant=garden(state)[slot],targetFruit=plant?.slots?.find(s=>s?.slotId===target.slotId);
+              if(potPlantStamp(plant)!==plantStamp||growSlotStamp(targetFruit)!==target.stamp||targetFruit.preserved||
+                !Array.isArray(targetFruit.mutations)||!sameIds([...targetFruit.mutations].sort(),expected))
+                throw Error('대상 작물 또는 열매가 바뀌어 중단했습니다.');
+              cleanserAvailable(state,toolId);
+              const before=cleanserCount(state,toolId),groups=CLEANSER_GROUPS[toolId];
+              const keep=expected.filter(id=>!weather.has(id)||!groups.includes(cleanserGroup(id,catalog)));
+              report(`${title('Tool',toolId)} 사용 중 · ${done}/${targets.length}`);
+              await game.command('CropCleanser',{toolId,tileObjectIdx:slot,growSlotIdx:target.slotId},next=> {
+                const latest=garden(next)[slot],after=latest?.slots?.find(s=>s?.slotId===target.slotId);
+                if(potPlantStamp(latest)!==plantStamp || growSlotStamp(after)!==target.stamp)throw Error('대상 작물 또는 열매가 바뀌어 중단했습니다.');
+                return Array.isArray(after.mutations)&&sameIds([...after.mutations].sort(),keep)&&cleanserCount(next,toolId)<before;
+              },12000,{stateConfirms:true});
+              used++;expected=keep;
+            }
+          }catch(error){throw Error(used?`현재 열매 일부 세정 확인 · ${error.message}`:error.message);}
           done++;report(`변이 지우기 · ${done}/${targets.length}`);
         }
         checkJob(job);
@@ -1910,6 +1989,38 @@
         else await harvest();
       }catch(error){throw Error(`작물 수확 ${done}개 확인 · ${error.message}`);}
       report(`작물 수확 완료 · 열매 ${done}개${skipped?` · 변경·조건 제외 ${skipped}개`:''}`);
+    });
+  }
+  function claimJournalRewards() {
+    void run('journal',async job=>{
+      await loadCatalog();checkJob(job);
+      if(!game.data().journal)throw Error('도감 정보 동기화 대기');
+      const targets=journalRewardTargets(game.data().journal,catalog);
+      if(!targets.length){report('수령 가능한 도감 보상이 없습니다.');return;}
+      let done=0,skipped=0;
+      const summary=()=>`수령 ${done}개 · 건너뜀 ${skipped}개`;
+      try{
+        for(const target of targets) {
+          checkJob(job);
+          const current=game.data().journal?.[target.section]?.[target.speciesId];
+          if(!current||current.milestonesClaimed?.includes(target.milestone)||
+            !Array.isArray(current.variantsLogged)||current.variantsLogged.length<target.milestone){skipped++;continue;}
+          report(`도감 보상 수령 중 · ${summary()}`);
+          try{
+            await game.command('ClaimJournalSpeciesMilestone',{speciesId:target.speciesId,milestone:target.milestone},
+              next=>next.journal?.[target.section]?.[target.speciesId]?.milestonesClaimed?.includes(target.milestone)===true,
+              5000,{stateConfirms:true});
+            done++;
+          }catch(error){
+            checkJob(job);
+            skipped++;
+            report(`도감 보상 건너뜀 · ${target.speciesId} ${target.milestone}개 · ${error.message}`);
+          }
+          await sleep(150);
+        }
+        checkJob(job);
+      }catch(error){throw Error(`도감 보상 중단 · ${summary()} · ${error.message}`);}
+      report(`도감 보상 완료 · ${summary()}`);
     });
   }
   function sellCrops() {
@@ -2081,7 +2192,7 @@
   function itemLabel(type,id,subtitle) {
     const url=sprite(type,id);
     return el('div',{ class:'item' },url ? el('img',{ src:url,alt:'',loading:'lazy',onerror:event => event.target.hidden=true }) : el('span',{ text:type==='Egg'?'🥚':'✦',class:'fallback' }),
-      el('div',{ class:'grow' },el('div',{class:'label'},title(type,id),...(type==='Seed'?seedBadges(id):[])),el('small',{ text:subtitle })));
+      el('div',{ class:'grow' },el('div',{class:'label'},title(type,id),...shopBadges(type,id)),el('small',{ text:subtitle })));
   }
   function go(next) {
     dragEgg=''; shadow?.activeElement?.blur(); view=next; refresh(true);
@@ -2120,7 +2231,9 @@
         el('div',{class:'menu-row'},button('🔒 인벤토리 잠금',()=>go('locks'),'menu-link'),button('잠금',()=>go('locks'),'pill')));
       if(homePage===2)content.append(
         el('div',{class:'menu-row'},button('📷 숨기기',openSkins,'menu-link'),switchFor(!!skinsAPI()?.getConfig?.().enabled,setSkinsEnabled,'스킨·숨기기 전체 적용')),
-        el('div',{class:'menu-row'},button('🪑 장식 회수',()=>go('decor'),'menu-link'),button('회수',()=>void pickupDecor('standing'),'pill')));
+        el('div',{class:'menu-row'},button('🪑 장식 회수',()=>go('decor'),'menu-link'),button('회수',()=>void pickupDecor('standing'),'pill')),
+        el('div',{class:'menu-row'},el('button',{type:'button',text:'📖 도감 보상',class:'menu-link',disabled:!!running,onclick:claimJournalRewards}),
+          el('button',{type:'button',text:'수령',class:'pill',disabled:!!running,onclick:claimJournalRewards})));
       const previous=button('◀',()=>{homePage=(homePage+2)%3;refresh(true);});previous.setAttribute('aria-label','이전 메뉴 페이지');
       const next=button('▶',()=>{homePage=(homePage+1)%3;refresh(true);});next.setAttribute('aria-label','다음 메뉴 페이지');
       content.append(el('nav',{class:'menu-pages',ariaLabel:'메뉴 페이지 전환'},previous,el('span',{text:`${homePage+1} / 3`}),next),
@@ -2144,12 +2257,14 @@
     if(footer.textContent!==status)footer.textContent=status;
     placePanel();
   }
-  const SEED_SHOPS={Seed:['Seed Shop','#97c786'],Rain:['Rain','#87bfee'],Snow:['Snow','#b0dbe6'],Thunder:['Thunderstorm','#e3cc78'],Dawn:['Dawn','#eea7bc'],Amber:['Amber Moon','#e4b16e'],Spooky:['Spooky Shop','#c3a1e9'],Apology:['Apology Shop','#9fcac6']};
-  function seedBadges(id) {
-    const entry=catalog.plants?.[id],shops=entry?.seed?.eligibleShops;
-    const source=Array.isArray(shops)&&shops.length?shops:catalog.plants?.[entry?.rareCropOf]?.seed?.eligibleShops || [];
+  const SHOP_BADGES={Seed:['Seed Shop','#97c786'],Tool:['Tool Shop','#c7bb9d'],Rain:['Rain','#87bfee'],Snow:['Snow','#b0dbe6'],Thunder:['Thunderstorm','#e3cc78'],Dawn:['Dawn','#eea7bc'],Amber:['Amber Moon','#e4b16e'],Spooky:['Spooky Shop','#c3a1e9'],Apology:['Apology Shop','#9fcac6']};
+  function shopBadges(type,id) {
+    const item=meta(type,id);
+    if(type!=='Seed' && (type!=='Tool'||!item.grantedMutation&&!CLEANSER_GROUPS[id]))return [];
+    const shops=item.eligibleShops;
+    const source=Array.isArray(shops)&&shops.length?shops:catalog.plants?.[catalog.plants?.[id]?.rareCropOf]?.seed?.eligibleShops || [];
     return [...new Set(source.filter(v=>typeof v==='string'))].map(shop=>{
-      const [name,color]=SEED_SHOPS[shop] || [shop+' Shop','#b4bdb8'];
+      const [name,color]=SHOP_BADGES[shop] || [shop+' Shop','#b4bdb8'];
       const node=el('span',{class:'seed-badge',text:name});node.style.setProperty('--badge',color);return node;
     });
   }
@@ -2217,7 +2332,7 @@
     });
   }
   function monitorIcon(id,name=id) {
-    const raw=id==='CropCleanser'?meta('Tool',id).sprite:catalog.mutations?.[id]?.sprite;
+    const raw=CLEANSER_GROUPS[id]?meta('Tool',id).sprite:catalog.mutations?.[id]?.sprite;
     let url='';try{const value=new URL(raw);if(value.protocol==='https:'&&value.hostname==='mg-api.ariedam.fr')url=value.href;}catch{}
     return url?el('img',{src:url,alt:name,title:name,loading:'lazy',onerror:e=>e.target.replaceWith(el('span',{text:name,title:name}))}):el('span',{text:id==='missing'?'❌':id==='size100'?'📏':id==='CropCleanser'?'🫧':name,title:name});
   }
@@ -2267,7 +2382,7 @@
       const harvest=button('완료 작물 모두 수확',harvestCompletedCrops,'primary');
       const stop=el('div',{class:'pot-actions',hidden:true},button('작물 수확 중지',stopCurrentJob,'crop-stop'));
       root.append(el('div',{class:'pot-actions'},harvest),stats,total,notice,crops,goals,
-        el('small',{text:'❌ 조건 미달 · 🫧 강화로 해결할 수 없어 Crop Cleanser가 필요한 열매(보존 열매 제외).'}),stop);
+        el('small',{text:'❌ 조건 미달 · 🫧 강화로 해결할 수 없어 세정제가 필요한 열매(보존 열매 제외).'}),stop);
       cropContent.append(root);cropManagerUI={root,stats,total,notice,crops,goals,cropSummary,choices,sortButtons,checks,size,protection,harvest,stop,choiceSignature:'',resultSignature:''};
     }
     const ui=cropManagerUI;
@@ -2319,7 +2434,7 @@
       if(!ids.length)continue;
       const line=el('div',{class:'crop-metrics'});
       for(const id of ids)line.append(metric([id],c.mutationCounts[id],FRUIT_MUTATION_NAMES[id],false,!!options.conditions[id]));
-      line.append(metric(['missing'],missing,`${name} 미달`,true),metric(['CropCleanser'],cleanser,`${name} 세정 필요`,true));
+      line.append(metric(['missing'],missing,`${name} 미달`,true),metric([name==='기상'?'HydroCleanser':'LunarCleanser'],cleanser,`${name} 세정 필요`,true));
       line.style.gridTemplateColumns=`repeat(${line.childElementCount===6?3:Math.min(4,line.childElementCount)},minmax(0,1fr))`;lines.push(line);
     }
     if(!lines.length)lines.push(el('p',{text:'완료 조건을 하나 이상 선택하세요.'}));ui.stats.replaceChildren(...lines);
@@ -2340,10 +2455,10 @@
 
   function renderCleanse() {
     content.append(el('p',{text:'서 있는 작물의 열매를 하나씩 판정합니다. 메뉴의 지우기는 켜 둔 변이가 하나라도 포함된 열매만 처리합니다. 다른 열매는 유지됩니다.'}),
-      el('small',{text:'예: Frozen만 켜면 Frozen이 있는 열매의 날씨 변이를 모두 지웁니다. 그 열매의 다른 날씨 변이도 함께 제거되며, Gold와 Rainbow에는 영향이 없습니다.'}));
+      el('small',{text:'예를 들어 Frozen을 켜면 Frozen이 있는 열매의 날씨 변이를 모두 지웁니다. Gold와 Rainbow에는 영향이 없습니다.'}));
     const actions=el('div',{class:'pot-actions'},button('선택 변이가 있는 열매 지우기',()=>cleanseStanding('selected'),'primary'),button('선택 변이가 없는 열매 지우기',()=>cleanseStanding('other')));
     for(const control of actions.querySelectorAll('button'))control.disabled=!!running;
-    content.append(actions,el('small',{text:'제외 버튼은 켜 둔 변이가 포함된 열매를 보호하고, 나머지 열매만 처리합니다. 열매마다 Crop Cleanser 1개 사용 · 보존된 열매 제외'}));
+    content.append(actions,el('small',{text:'제외 버튼은 켜 둔 변이가 있는 열매를 보호합니다. 인벤토리의 잠기지 않은 Crop Cleanser를 우선 사용하고, 없으면 기상은 Hydro Cleanser, 달 변이는 Lunar Cleanser를 사용합니다. 필요한 세정제가 모두 있어야 해당 열매를 처리합니다. 보존된 열매는 제외합니다.'}));
     for(const id of cleanserMutations(catalog)) {
       const name=catalog.mutations?.[id]?.name || id;
       const toggle=switchFor(!!settings.cleanse.selected[id],on=>settings.cleanse.selected[id]=on,`${name} 변이 선택`);
