@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.11.0
+// @version      1.11.1
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·단축키·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -30,7 +30,11 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.11.0', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.11.1', KEY = 'snail-in-cherry.settings.v1';
+  // 추천 모드를 추가할 때 이름, 한 줄 설명, 해당 스크립트의 다운로드 주소를 입력합니다.
+  const RECOMMENDED_MODS = [
+    {name:'Snail Gem',description:'크리스탈 설치 관리 모드',url:'https://raw.githubusercontent.com/migm-user/cg/main/Snail%20Gem.user.js'},
+  ];
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
   const COLS = 20, ROWS = 10, CAPACITY = 98;
@@ -2575,6 +2579,7 @@
     if(connection.textContent!==label)connection.textContent=label;
     shadow.querySelector('.stop').hidden=!running;
     if(view==='forecast' && forecastUI && forecastUI.catalog===catalog && !force)return;
+    if(view==='recommendations'&&!force&&content.querySelector('.mod-list'))return;
     if(view==='hotkeys' && keyUI?.root.isConnected && !force){
       if(keyUI.revision!==teamRevision){syncHotkeys();placePanel();}
       return;
@@ -2589,7 +2594,7 @@
     if(unchangedView(force,inventoryView))return;
     content.replaceChildren();
     panel.classList.toggle('home',view==='home');
-    const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',growth:'펫 성장',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',forecast:'일기 예보',hotkeys:'단축키',settings:'설정' };
+    const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',growth:'펫 성장',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',forecast:'일기 예보',hotkeys:'단축키',recommendations:'추천 기능',settings:'설정' };
     shadow.querySelector('.page-name').textContent=names[view];
     const back=shadow.querySelector('.back'); back.hidden=view==='home';
     if (view==='home') {
@@ -2610,10 +2615,11 @@
       if(homePage===2)content.append(
         el('div',{class:'menu-row'},button('🌦️ 일기 예보',()=>go('forecast'),'menu-link'),button('열기',()=>go('forecast'),'pill')),
         el('div',{class:'menu-row'},button('⌨️ 단축키',()=>go('hotkeys'),'menu-link'),button('지정',()=>go('hotkeys'),'pill')),
-        el('div',{class:'menu-row'},button('📷 숨기기',openSkins,'menu-link'),switchFor(!!skinsAPI()?.getConfig?.().enabled,setSkinsEnabled,'스킨·숨기기 전체 적용')),
         el('div',{class:'menu-row'},button('🪑 장식 회수',()=>go('decor'),'menu-link'),button('회수',()=>void pickupDecor('standing'),'pill')),
         el('div',{class:'menu-row'},el('button',{type:'button',text:'📖 도감 보상',class:'menu-link',disabled:!!running,onclick:claimJournalRewards}),
-          el('button',{type:'button',text:'수령',class:'pill',disabled:!!running,onclick:claimJournalRewards})));
+          el('button',{type:'button',text:'수령',class:'pill',disabled:!!running,onclick:claimJournalRewards})),
+        el('div',{class:'menu-row'},button('📷 숨기기',openSkins,'menu-link'),switchFor(!!skinsAPI()?.getConfig?.().enabled,setSkinsEnabled,'스킨·숨기기 전체 적용')),
+        el('div',{class:'menu-row'},button('👍 추천 기능',()=>go('recommendations'),'menu-link'),button('확인',()=>go('recommendations'),'pill')));
       const previous=button('◀',()=>{homePage=(homePage+2)%3;refresh(true);});previous.setAttribute('aria-label','이전 메뉴 페이지');
       const next=button('▶',()=>{homePage=(homePage+1)%3;refresh(true);});next.setAttribute('aria-label','다음 메뉴 페이지');
       content.append(el('nav',{class:'menu-pages',ariaLabel:'메뉴 페이지 전환'},previous,el('span',{text:`${homePage+1} / 3`}),next),
@@ -2630,6 +2636,7 @@
       if (view==='growth') renderGrowth();
       if (view==='forecast') renderForecast();
       if (view==='hotkeys') renderHotkeys();
+      if (view==='recommendations') renderRecommendations();
       if (view==='locks') renderInventoryLocks(inventoryView);
       if (view==='preserve') renderPreservation(inventoryView);
       if (view==='decor') renderDecorPickup();
@@ -2641,6 +2648,15 @@
     placePanel();
   }
   const SHOP_BADGES={Seed:['Seed Shop','#97c786'],Tool:['Tool Shop','#c7bb9d'],Rain:['Rain','#87bfee'],Snow:['Snow','#b0dbe6'],Thunder:['Thunderstorm','#e3cc78'],Dawn:['Dawn','#eea7bc'],Amber:['Amber Moon','#e4b16e'],Spooky:['Spooky Shop','#c3a1e9'],Apology:['Apology Shop','#9fcac6']};
+  function renderRecommendations() {
+    const list=el('div',{class:'mod-list'});
+    for(const {name,description,url} of RECOMMENDED_MODS) {
+      const link=el('a',{class:'primary mod-install',href:url,target:'_blank',rel:'noopener noreferrer',
+        text:'설치하기',ariaLabel:name+' 설치하기',title:'새 탭에서 설치 페이지 열기'});
+      list.append(el('article',{class:'mod-card'},el('strong',{text:name}),link,el('small',{text:description})));
+    }
+    content.append(list);
+  }
   function weatherIcon(id) {
     const [,fallback]=WX_ICONS[id];
     const icon=el('span',{class:'wx-icon',title:''});
@@ -3664,6 +3680,11 @@
       .switch{display:inline-flex;flex:none;position:relative;width:35px;height:21px;cursor:pointer}.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}.switch span{width:35px;height:21px;border-radius:12px;background:#ffffff24;pointer-events:none}.switch span:after{content:'';display:block;width:15px;height:15px;border-radius:50%;background:#d7dedb;margin:3px;transition:transform .15s}.switch input:checked+span{background:#498060}.switch input:checked+span:after{transform:translateX(14px);background:#f1fff6}.switch input:focus-visible+span{outline:2px solid #6caf84;outline-offset:3px}
       select,input:not([type=checkbox]){background:#161d1acc;border:1px solid #ffffff26;border-radius:4px;padding:5px;max-width:100%;min-width:0}select option{background:#252e29;color:#e5e8e9}.row select{max-width:175px}.row input[type=number]{width:84px}.body>input{width:100%;margin:8px 0}.body>button{margin:6px 5px 3px 0}.primary{background:#3e664b;border-color:#6a9876;color:#f2fff6}.primary:hover{background:#4a775a}.item{display:flex;align-items:center;gap:9px;flex:1;min-width:0}.item img,.fallback{width:25px;height:25px;object-fit:contain;image-rendering:pixelated;flex:none}.fallback{text-align:center;line-height:25px}.grip{color:#88998f;cursor:grab;user-select:none}.arrows{display:flex;flex-direction:column;gap:2px}.arrows button{font-size:10px;padding:0 5px;border-radius:4px}
       .shop-category{margin-top:7px;border:1px solid #ffffff1b;border-radius:5px;overflow:hidden}.shop-category summary{cursor:pointer;display:flex;align-items:center;gap:7px;padding:7px 8px;background:#ffffff05;list-style:none;font-weight:600;user-select:none}.shop-category summary::-webkit-details-marker{display:none}.shop-category summary:before{content:'›';font-size:17px;line-height:1;color:#9eaea4;transition:transform .12s}.shop-category[open]>summary:before,.feed-pet[open]>summary:before{transform:rotate(90deg)}.shop-category summary small{margin:0 0 0 auto;font-size:10px;font-weight:400}.category-body{padding:0 8px}.category-body .row:last-child{border-bottom:0}
+      .mod-list{display:grid;gap:7px;padding-top:2px}
+      .mod-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 10px;background:#ffffff05;border:1px solid #ffffff1b;border-radius:6px;padding:9px 10px;overflow-wrap:anywhere}
+      .mod-card strong{font-size:13px}.mod-card small{grid-column:1/-1;margin:0;color:#b6c6bd}
+      .mod-install{border:1px solid #6a9876;border-radius:5px;padding:4px 9px;font-size:11px;text-decoration:none;white-space:nowrap}
+      .mod-install:focus-visible{outline:2px solid #94cfaa;outline-offset:2px}
       .hotkeys .key-tip{margin:3px 1px 10px;line-height:1.65}.key-help{margin:10px 0 4px;color:#c0cfc5}
       .key-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(88px,35%) 20px;gap:6px;align-items:center;padding:6px 0}
       .key-row+.key-row{border-top:1px solid #ffffff10}.key-row>span{overflow-wrap:anywhere;font-size:12px}
