@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.10.0
+// @version      1.10.1
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.10.0', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.10.1', KEY = 'snail-in-cherry.settings.v1';
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
   const COLS = 20, ROWS = 10, CAPACITY = 98;
@@ -2622,11 +2622,11 @@
         selected?.node.classList.remove('wx-picked');selected=item;
         selected?.node.classList.add('wx-picked');describe(clock());
       }
-      function label(event,now) {
+      function eventLabel(event,now) {
         return WX_ICONS[event.id][0]+' · '+weatherClock(event.start,now);
       }
       function relabel(now) {
-        for(const {node,event} of items)node.setAttribute('aria-label',label(event,now));
+        for(const {node,event} of items)node.setAttribute('aria-label',eventLabel(event,now));
         describe(now);
       }
       function fill(events,now) {
@@ -2639,7 +2639,7 @@
         const added=document.createDocumentFragment();
         for(let i=items.length;i<events.length;i++){
           const event=events[i];
-          const node=el('button',{type:'button',class:'wx-cell',ariaLabel:label(event,now)},weatherIcon(event.id));
+          const node=el('button',{type:'button',class:'wx-cell',ariaLabel:eventLabel(event,now)},weatherIcon(event.id));
           node.dataset.weather=event.id;node.dataset.start=event.start;
           const item={node,event};
           node.addEventListener('pointerenter',e=>{if(e.pointerType!=='touch')highlight(item);});
