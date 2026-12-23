@@ -2,8 +2,8 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.1.2
-// @description  내 밭의 샤드·크리스탈 위치별 자동 보충, 전체 설치 및 회수
+// @version      1.2.0
+// @description  내 밭의 샤드·크리스탈 위치별 자동 보충, 전체 설치 및 회수, Anti-AFK 백그라운드 접속 유지
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
 // @match        https://magicgarden.gg/r/*
@@ -131,7 +131,7 @@
     for(const [key,kind] of Object.entries(raw?.plan||{}))
       if(cells.has(key)&&TYPES.includes(kind))plan[key]=kind;
     return {auto:raw?.auto!==false,storage:raw?.storage!==false,locked:raw?.locked===true,
-      collectOnRemove:raw?.collectOnRemove===true,plan};
+      collectOnRemove:raw?.collectOnRemove===true,antiAfk:raw?.antiAfk===true,plan};
   }
   const tileAt=(data,c)=>data?.garden?.[c.field]?.[c.index];
   function activeCounts(data) {
@@ -217,6 +217,134 @@
   const profile=()=> 'account.'+account;
   const watched=new Set();
   let needsRestore=false, mapDirty=true;
+
+  // Based on Arie's Mod 4.0.3 Anti-AFK. Only run the periodic work while
+  // away. Keep native focus, page lifecycle and reconnect events intact.
+  function backgroundController(){
+    const doc=page.document;
+    let active=false, away=false, leaving=false, heartbeat=null, ping=null;
+    let current, sequence=-1, audio=null, oscillator=null, sending=false;
+    const properties=[];
+    const point=p=>Number.isInteger(p?.x)&&Number.isInteger(p?.y)?{x:p.x,y:p.y}:null;
+    function forget(){current=undefined;sequence=-1;}
+    function movement(m){
+      if(m.type==='QuinoaMovementSnapshot'){
+        const player=m.players?.[self];
+        current=point(player?.tile);sequence=Number(player?.lastSeq)||0;
+      }else if(m.type==='QuinoaMovementBatch'){
+        if(Array.isArray(m.segments))for(const step of m.segments){
+          if(step?.playerId!==self || !Number.isInteger(step.seq) || step.seq<=sequence)continue;
+          current=point(step.to);sequence=step.seq;
+        }
+        if(Array.isArray(m.removedPlayers) && m.removedPlayers.some(p=>p?.playerId===self))current=null;
+      }
+    }
+    function sent(m){
+      // Our own fallback ping must not pin the last server slot coordinates.
+      if(sending || m?.scopePath?.at?.(-1)!=='Quinoa')return;
+      if(m.type==='PlayerPosition')current=point(m.position);
+      else if(m.type==='Teleport')current=null; // Wait for the new server position.
+    }
+    function canPing(){
+      const live=page.MagicCircle_RoomConnection?.currentWebSocket;
+      return active && away && connected() && (!live || live===socket);
+    }
+    function sendPosition(){
+      if(!canPing())return;
+      const mine=mySlot(root,self);
+      if(!mine || mine.data!==data)return;
+      const position=current===undefined?point(mine.position??data.position):current;
+      if(!position)return;
+      // Flat game message only. No local position write or command sequence.
+      try{
+        sending=true;
+        socket.send(JSON.stringify({scopePath:['Room','Quinoa'],type:'PlayerPosition',position}));
+      }catch{/* Connection changes are handled by the room listener. */}
+      finally{sending=false;}
+    }
+    function pulse(){
+      if(!canPing())return;
+      const canvas=doc.querySelector('canvas')||doc.body;
+      canvas?.dispatchEvent(new page.MouseEvent('mousemove',{bubbles:true,clientX:1,clientY:1}));
+    }
+    function closeAudio(){
+      try{oscillator?.stop();}catch{}
+      try{audio?.close()?.catch(()=>{});}catch{}
+      oscillator=audio=null;
+    }
+    function audioState(){
+      try{
+        if(!audio){
+          const Context=page.AudioContext||page.webkitAudioContext;
+          if(!Context)return;
+          audio=new Context({latencyHint:'playback'});
+          const gain=audio.createGain();
+          gain.gain.value=0.00001;
+          oscillator=audio.createOscillator();oscillator.frequency.value=1;
+          oscillator.connect(gain).connect(audio.destination);oscillator.start();
+        }
+        if(away)audio.resume().catch(()=>{});
+        else audio.suspend().catch(()=>{});
+      }catch{closeAudio();}
+    }
+    function setAway(value){
+      if(value===away)return;
+      away=value;
+      if(away){
+        heartbeat=page.setInterval(pulse,25000);
+        ping=page.setInterval(sendPosition,60000);
+      }else{
+        page.clearInterval(heartbeat);page.clearInterval(ping);
+        heartbeat=ping=null;
+      }
+      if(active)audioState();
+    }
+    // Shadow only this document's properties, and restore only our own
+    // descriptors. Do not modify Document.prototype or block form blur.
+    let realHidden,realFocus;
+    function observe(event){
+      if(!active)return;
+      setAway(event?.type==='blur'||realHidden()||!realFocus());
+    }
+    function override(key,value){
+      const old=Object.getOwnPropertyDescriptor(doc,key);
+      const get=()=>value;
+      try{
+        Object.defineProperty(doc,key,{configurable:true,get});
+        properties.push({key,old,get});
+      }catch{/* The browser may disallow overriding a visibility property. */}
+    }
+    function sync(){
+      const enabled=!!(config.antiAfk && connected() && !leaving);
+      if(enabled===active)return;
+      active=enabled;
+      if(active){
+        realFocus=doc.hasFocus.bind(doc);
+        const getter=(Object.getOwnPropertyDescriptor(doc,'hidden')||
+          Object.getOwnPropertyDescriptor(page.Document.prototype,'hidden'))?.get;
+        realHidden=getter?getter.bind(doc):()=>false;
+        override('hidden',false);override('visibilityState','visible');override('hasFocus',()=>true);
+        doc.addEventListener('visibilitychange',observe,true);
+        page.addEventListener('focus',observe);
+        page.addEventListener('blur',observe);
+        observe();
+        if(!away && page.navigator.userActivation?.isActive)audioState();
+      }else{
+        doc.removeEventListener('visibilitychange',observe,true);
+        page.removeEventListener('focus',observe);
+        page.removeEventListener('blur',observe);
+        setAway(false);closeAudio();
+        for(const {key,old,get} of properties.splice(0)){
+          if(Object.getOwnPropertyDescriptor(doc,key)?.get!==get)continue;
+          if(old)Object.defineProperty(doc,key,old);else delete doc[key];
+        }
+      }
+    }
+    page.addEventListener('pagehide',()=>{leaving=true;sync();});
+    page.addEventListener('pageshow',()=>{leaving=false;sync();});
+    return {sync,forget,movement,sent};
+  }
+  const background=backgroundController();
   function identify(){
     const mine=mySlot(root,self);
     const next=mine?.data?.garden?.tileObjects && Array.isArray(mine.data.inventory?.items)?mine.data:null;
@@ -225,6 +353,7 @@
     data=next;
     mapDirty=true;
     if(id!==account){
+      background.forget();
       shortRefills.clear();
       epoch++;
       pending?.fail('계정 연결이 변경되었습니다.');
@@ -232,12 +361,13 @@
       paused=false;
       closeDetail();
       config=id?settings(read(profile())):settings();
+      background.sync();
       needsRestore=!!(id && read(journal()));
       status=id?'칸을 눌러 설치할 도구를 선택하세요.':'내 밭 동기화 대기';
       if(typeof GM_addValueChangeListener==='function' && id && !watched.has(id)){
         watched.add(id);
         GM_addValueChangeListener(PREFIX+profile(),(_key,_old,value,remote)=>{
-          if(remote && account===id){config=settings(value);changes++;mapDirty=true;closeDetail();refresh();schedule();}
+          if(remote && account===id){config=settings(value);background.sync();changes++;mapDirty=true;closeDetail();refresh();schedule();}
         });
       }
     }
@@ -245,7 +375,7 @@
   function reset(reason){
     epoch++;pending?.fail(reason);
     data=null;root=null;slot=-1;account='';socket=null;
-    config=settings();status=reason;closeDetail();refresh();
+    config=settings();background.forget();background.sync();status=reason;closeDetail();refresh();
   }
   function receive(ws,m,session){
     if(m.type==='Welcome' && Array.isArray(m.fullState?.child?.data?.userSlots) && m.selfPlayerId){
@@ -256,6 +386,9 @@
       identify();refresh();schedule();return;
     }
     if(ws!==socket||!root)return;
+    if(m.type==='QuinoaMovementSnapshot'||m.type==='QuinoaMovementBatch'){
+      background.movement(m);return;
+    }
     if(m.type==='QuinoaCommandResult' && pending && pending.id===m.requestId){
       if(m.ok!==true)pending.fail('서버 거절 · '+String(m.code||m.message||m.reason||'설치 조건 확인').slice(0,90));
       else {pending.ack=true;pending.check();}
@@ -323,6 +456,10 @@
     const Native=page.WebSocket, send=Native.prototype.send;
     Native.prototype.send=function(payload){
       const session=track(this);
+      if(this===socket && typeof payload==='string' &&
+         (payload.includes('"PlayerPosition"')||payload.includes('"Teleport"'))){
+        try{background.sent(JSON.parse(payload));}catch{}
+      }
       if(this===socket && typeof payload==='string' && payload.includes('"QuinoaCommand"')){
         let m;
         try{m=JSON.parse(payload);}catch{}
@@ -495,11 +632,17 @@
       if(start!==epoch||(!failed && dirtyRun))schedule();
     }
   }
-  function update(change){
+  function update(change,backgroundOnly=false){
     if(!connected())return;
     const next=settings(config);
     change(next);
-    write(profile(),next);config=next;changes++;mapDirty=true;
+    write(profile(),next);config=next;
+    if(backgroundOnly){
+      background.sync();
+      toast('Anti-AFK · 백그라운드 접속 유지 '+(next.antiAfk?'ON':'OFF'));
+      return;
+    }
+    changes++;mapDirty=true;
     if(!paused)status=config.auto?'지속 설치 켜짐 · 남은 시간이 1분 이하면 보충합니다.':'지속 설치 꺼짐 · ➕로 한 번 설치할 수 있습니다.';
     refresh();schedule();
   }
@@ -807,12 +950,13 @@
       ['auto','지속 설치','빈칸에 바로 설치하고 남은 시간이 1분 이하면 한 개씩 보충합니다.'],
       ['storage','보관함 속 도구 사용','도구 보관함에서 필요한 만큼 한 개씩 꺼냅니다.'],
       ['locked','잠긴 도구 사용','잠금을 잠시 풀고 사용 후 남은 도구를 다시 잠급니다.'],
-      ['collectOnRemove','설정 해제 시 회수','해제한 칸의 크리스탈을 가방으로 돌려보냅니다.']
+      ['collectOnRemove','설정 해제 시 회수','해제한 칸의 크리스탈을 가방으로 돌려보냅니다.'],
+      ['antiAfk','Anti-AFK · 백그라운드 접속 유지','다른 탭이나 창을 보는 동안 접속을 유지합니다.']
     ]){
       const row=el('label','option'), desc=el('div','grow'), toggle=el('input');
       desc.append(el('b','',label),el('small','',hint));
       toggle.type='checkbox';toggle.checked=config[key];toggle.setAttribute('aria-label',label);
-      toggle.onchange=()=>update(o=>o[key]=toggle.checked);
+      toggle.onchange=()=>update(o=>o[key]=toggle.checked,key==='antiAfk');
       row.append(desc,toggle);dialog.append(row);
     }
     const plans=Object.entries(config.plan);
