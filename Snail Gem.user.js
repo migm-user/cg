@@ -2,8 +2,8 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.0.0
-// @description  내 밭의 샤드·크리스탈 위치별 자동 보충 및 한 번에 설치
+// @version      1.1.0
+// @description  내 밭의 샤드·크리스탈 위치별 자동 보충, 전체 설치 및 회수
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
 // @match        https://magicgarden.gg/r/*
@@ -130,7 +130,8 @@
     const plan={};
     for(const [key,kind] of Object.entries(raw?.plan||{}))
       if(cells.has(key)&&TYPES.includes(kind))plan[key]=kind;
-    return {auto:raw?.auto!==false,storage:raw?.storage!==false,locked:raw?.locked===true,plan};
+    return {auto:raw?.auto!==false,storage:raw?.storage!==false,locked:raw?.locked===true,
+      collectOnRemove:raw?.collectOnRemove===true,plan};
   }
   const tileAt=(data,c)=>data?.garden?.[c.field]?.[c.index];
   function activeCounts(data) {
@@ -411,7 +412,7 @@
   }
   async function run(manual){
     if(!connected()){if(manual)toast(status);return;}
-    if(busy){if(manual)toast('이미 설치 중입니다.');return;}
+    if(busy){if(manual)toast(busy==='pickup'?'회수 중입니다.':'이미 설치 중입니다.');return;}
     if(!manual && paused)return;
     clearTimeout(timer);timer=null;
     if(!manual && !needsRestore){
@@ -484,6 +485,64 @@
     refresh();schedule();
   }
 
+  function crystalAt(cell){
+    const t=tileAt(data,cell);
+    return t?.objectType==='crystal' && TYPES.includes(t.crystalType)?t.crystalType:null;
+  }
+  // The game gives each returned shard a unique ID and retains its own time.
+  // Wait for both the empty tile and that exact item, not just a count change.
+  async function collect(single=null){
+    if(!connected())return toast('내 밭 동기화 대기');
+    if(busy)return toast(busy==='pickup'?'회수 중입니다.':'설치 완료 후 다시 눌러주세요.');
+    const targets=(single?[single]:[...cells.values()]).map(c=>[c,crystalAt(c)]).filter(([,kind])=>kind);
+    if(!targets.length)return toast('회수할 크리스탈이 없습니다.');
+    const start=epoch;
+    let version=changes, picked=0;
+    const valid=()=>start===epoch && version===changes && connected();
+    async function batch(){
+      if(!valid())return;
+      if(inventoryBagCount(data.inventory)>=100)throw Error('가방에 빈칸이 없습니다.');
+      // Save before the first removal so reconnects and other tabs do not refill.
+      if(!single && config.auto){
+        update(o=>o.auto=false);
+        version=changes;
+      }
+      for(const [cell,kind] of targets){
+        if(!valid())return;
+        if(crystalAt(cell)!==kind)continue;
+        if(inventoryBagCount(data.inventory)>=100)throw Error('가방이 가득 찼습니다.');
+        const itemId=page.crypto.randomUUID();
+        report(cell.label+' · '+name(kind)+' 회수 중…');
+        await command({type:'PickupCrystal',tileType:cell.tileType,localTileIndex:cell.index,
+          crystalType:kind,itemId},d=>d.garden[cell.field] && tileAt(d,cell)==null &&
+            d.inventory.items.some(i=>i?.id===itemId && i.itemType==='Tool' && i.toolId===kind+'Shard'));
+        ++picked;
+      }
+      if(!valid())return;
+      if(single){
+        if(!picked)return report('칸이 바뀌어 회수를 취소했습니다.',true);
+        clearPlan(single.key);
+        report(single.label+' · 설정 해제 및 회수 완료',true);
+      }else{
+        const skipped=targets.length-picked;
+        report('회수 '+picked+'개'+(skipped?' · 상태 변경 '+skipped+'칸':'')+' · 위치 설정 유지 · 지속 설치 OFF',true);
+      }
+    }
+    clearTimeout(timer);timer=null;
+    busy='pickup';dirtyRun=false;refresh();
+    try{
+      if(navigator.locks?.request)
+        await navigator.locks.request(PREFIX+account,{ifAvailable:true},lock=>
+          lock?batch():toast('다른 창에서 작업 중입니다.'));
+      else await batch();
+    }catch(e){
+      if(start===epoch)report('회수 '+picked+'개 · '+e.message+(single?' · 위치 설정 유지':''),true);
+    }finally{
+      busy=false;refresh();
+      if(start!==epoch || dirtyRun || config.auto)schedule();
+    }
+  }
+
 
   const styles=`
     :host{all:initial;color-scheme:dark;--ink:#f4f8f2;--soft:#b7c9bf;--mint:#99e6ba;--line:#ffffff20;
@@ -543,6 +602,9 @@
     .cell span{font-size:10px;color:#302821;font-weight:bold}
     .caption{margin-top:10px;font-size:12px;color:var(--soft);flex-wrap:wrap;gap:4px}
     .once{padding:4px 10px;color:var(--ink)}
+    .batch{margin-left:auto;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+    .batch .remove{padding:4px 10px}
+    .batch button:disabled{opacity:.55}
     footer{padding:9px 18px;color:#c9e1d2;background:#15201d;border-top:1px solid var(--line);font-size:12px}
     .overlay{inset:0;display:grid;place-items:center;background:#04100c80;z-index:2147483646}
     .dialog{width:min(456px,calc(100vw - 24px));padding:16px 18px}
@@ -613,7 +675,7 @@
   const detailOpen=()=>visible()&&detail!==null;
   function refresh(){
     if(!shadow)return;
-    plus.setAttribute('aria-busy',String(busy));
+    plus.setAttribute('aria-busy',String(!!busy));
     if(!frame && visible())frame=requestAnimationFrame(()=>{
       frame=null;if(visible())paint();
     });
@@ -669,10 +731,12 @@
   function paint(){
     const online=!!connected();
     board.hidden=!online;
-    badge.textContent=!online?'연결 대기':paused?'확인 필요':busy?'설치 중':config.auto?'지속 설치 ON':'지속 설치 OFF';
+    badge.textContent=!online?'연결 대기':busy==='pickup'?'회수 중':paused?'확인 필요':busy?'설치 중':config.auto?'지속 설치 ON':'지속 설치 OFF';
     badge.classList.toggle('off',!online||paused||!config.auto);
     footer.textContent=status;
-    panel.querySelector('.manage').disabled=!online;
+    panel.querySelector('.manage').disabled=!online||busy==='pickup';
+    for(const b of panel.querySelectorAll('.batch button'))b.disabled=!online||!!busy;
+    map.inert=dialog.inert=busy==='pickup';
     if(!online)summary.textContent='내 밭을 기다리고 있습니다.';
     if(online && mapDirty){
       mapDirty=false;
@@ -708,15 +772,23 @@
     refreshDetail();close.focus({preventScroll:true});dialog.scrollTop=0;
   }
   function removePlan(key){
+    if(!connected()||!config.plan[key])return;
+    if(busy)return toast('진행 중인 작업이 끝나면 다시 눌러주세요.');
+    const cell=cells.get(key);
+    if(config.collectOnRemove && crystalAt(cell))return collect(cell);
+    clearPlan(key);
+  }
+  function clearPlan(key){
     update(o=>delete o.plan[key]);
-    if(detail?.key==='manage')openDetail('manage');else closeDetail();
+    if(detail?.key==='manage')openDetail('manage');else if(detail?.key===key)closeDetail();
   }
   function management(){
     dialog.append(el('div','help','➕는 지속 설치를 꺼도 설정된 칸을 한 번씩 확인합니다.'));
     for(const [key,label,hint] of [
       ['auto','지속 설치','빈칸에 바로 설치하고 만료되면 한 개씩 보충합니다.'],
       ['storage','보관함 속 도구 사용','도구 보관함에서 필요한 만큼 한 개씩 꺼냅니다.'],
-      ['locked','잠긴 도구 사용','잠금을 잠시 풀고 사용 후 남은 도구를 다시 잠급니다.']
+      ['locked','잠긴 도구 사용','잠금을 잠시 풀고 사용 후 남은 도구를 다시 잠급니다.'],
+      ['collectOnRemove','설정 해제 시 회수','해제한 칸의 크리스탈을 가방으로 돌려보냅니다.']
     ]){
       const row=el('label','option'), desc=el('div','grow'), toggle=el('input');
       desc.append(el('b','',label),el('small','',hint));
@@ -749,7 +821,10 @@
       options.append(choice);detail.rows.push({kind,stock,count});
     }
     dialog.append(el('div','help','새 샤드 4시간 · 회수한 도구는 남은 시간만큼 작동합니다. 가동 중인 크리스탈은 유지됩니다.'));
-    if(plan)dialog.append(btn('이 칸 설정 해제','remove',()=>removePlan(c.key)));
+    if(plan){
+      detail.remove=btn('이 칸 설정 해제','remove',()=>removePlan(c.key));
+      dialog.append(detail.remove);
+    }
   }
   function duration(t){
     const s=t?.remainingActiveSeconds;
@@ -763,6 +838,8 @@
     if(detail.info){
       const t=tileAt(data,cells.get(detail.key));
       if(blocked(t)){closeDetail();return;}
+      if(detail.remove)detail.remove.textContent=config.collectOnRemove && crystalAt(cells.get(detail.key))?
+        '이 칸 설정 해제 및 회수':'이 칸 설정 해제';
       detail.info.textContent=(t?name(t.crystalType||'')+' Crystal · '+duration(t)+' / ':'')+
         (config.auto&&!paused?'선택하면 설치 가능한 칸에 바로 설치합니다.':'위치를 저장한 후 ➕로 설치하세요.');
     }
@@ -849,9 +926,11 @@
     map.addEventListener('click',e=>{
       const b=e.target.closest('.cell');if(b&&!b.disabled)openDetail(b.dataset.key);
     });
-    const caption=el('div','caption');
-    caption.append(el('span','','빈칸을 눌러 도구 선택 · 분홍색 점선은 설치 대기'),
-      btn('➕ 한 번 전체 설치','once',()=>run(true)));
+    const caption=el('div','caption'), batch=el('div','actions batch');
+    const pickup=btn('➖ 지금 전체 회수','remove',()=>collect());
+    pickup.title='미설정 크리스탈까지 모두 회수합니다. 위치는 저장하고 지속 설치는 끕니다.';
+    batch.append(pickup,btn('➕ 한 번 전체 설치','once',()=>run(true)));
+    caption.append(el('span','','빈칸을 눌러 도구 선택 · 분홍색 점선은 설치 대기'),batch);
     body.append(stats,board,caption);
     footer=el('footer');footer.setAttribute('role','status');
     panel.append(head,body,footer);
