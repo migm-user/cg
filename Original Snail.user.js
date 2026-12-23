@@ -2,8 +2,8 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.10.3
-// @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·스킨과 설정 백업
+// @version      1.11.0
+// @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·단축키·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
 // @match        https://magicgarden.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.10.3', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.11.0', KEY = 'snail-in-cherry.settings.v1';
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
   const COLS = 20, ROWS = 10, CAPACITY = 98;
@@ -234,9 +234,15 @@
     cleanse: { selected: {} }, rooms: defaultRooms(false),
     protect: { gold: false, rainbow: false, str: false, threshold: 95 },
     teams: { hatch: '', sell: '', cropSell: '', cropHarvest: '', restore: 'current' },
-    registeredTeams: [], manualTeamsOpen: false,
+    registeredTeams: [], manualTeamsOpen: false, hotkeys: [],
     webhook: { enabled: false, url: '' }, position: null, panelPosition: null, collapsedShops: []
   });
+  const KEY_CODE=/^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4])|Numpad(?:[0-9]|Add|Subtract|Multiply|Divide|Decimal|Enter|Equal|Comma)|Arrow(?:Left|Right|Up|Down)|Minus|Equal|Backquote|BracketLeft|BracketRight|Backslash|IntlBackslash|Semicolon|Quote|Comma|Period|Slash|Space|Enter|Home|End|PageUp|PageDown|Insert|Delete|Backspace)$/;
+  function validShortcut(key) {
+    if(typeof key!=='string'||key.length>48)return false;
+    const code=key.split('+').at(-1);
+    return KEY_CODE.test(code)&&/^(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:Meta\+)?[a-zA-Z0-9]+$/.test(key);
+  }
   function settingsFrom(raw,{legacy=false}={}) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('설정 객체가 아닙니다.');
     const s = defaults();
@@ -340,6 +346,18 @@
     for (const key of ['hatch','sell','cropSell','cropHarvest','restore']) if (own(raw.teams, key)) {
       if (typeof raw.teams[key] !== 'string' || raw.teams[key].length > 160) throw Error('팀 설정 형식 오류');
       s.teams[key] = raw.teams[key];
+    }
+    if(own(raw,'hotkeys')){
+      if(!Array.isArray(raw.hotkeys)||raw.hotkeys.length>500)throw Error('단축키 목록 형식 오류');
+      const actions=new Set(),keys=new Set();
+      for(const entry of raw.hotkeys){
+        const {accountId,action,key}=entry||{};
+        if(typeof accountId!=='string'||!accountId||accountId.length>160||typeof action!=='string'||
+          !/^(?:sell|cropSell|team:.{1,160})$/.test(action)||!validShortcut(key))throw Error('단축키 설정 형식 오류');
+        const a=JSON.stringify([accountId,action]),k=JSON.stringify([accountId,key]);
+        if(actions.has(a)||keys.has(k))throw Error('중복된 단축키 설정입니다.');
+        actions.add(a);keys.add(k);s.hotkeys.push({accountId,action,key});
+      }
     }
     if(own(raw,'registeredTeams')) {
       const validId=v=>typeof v==='string' && /^[\w:.-]{1,160}$/.test(v);
@@ -1241,12 +1259,14 @@
         const identityChanged=patches.some(p=>/^\/data(?:\/players(?:\/|$)|$)/.test(p.path) || /^\/child\/data\/userSlots\/\d+(?:\/data)?\/(id|userId|playerId|discordUserId|databaseUserId)(?:\/|$)/.test(p.path));
         const relevant=identityChanged || patches.some(p=>p.path==='' || /^\/child(?:\/data)?$/.test(p.path) || /^\/child\/data\/shops(?:\/|$)/.test(p.path) || /^\/child\/data\/userSlots(?:\/\d+(?:\/data)?)?$/.test(p.path) || /^\/child\/data\/userSlots\/\d+\/data\/(inventory|garden|journal|petTeams|petSlots|coinsCount|magicDustCount|shopPurchases)(?:\/|$)/.test(p.path));
         if(relevant) {
-          const shopsChanged=identityChanged || patches.some(p=>p.path==='' || /^\/child(?:\/data)?$/.test(p.path) || /^\/child\/data\/shops(?:\/|$)/.test(p.path) || /^\/child\/data\/userSlots(?:\/\d+(?:\/data)?)?$/.test(p.path) || /\/shopPurchases(?:\/|$)/.test(p.path));
+          const fullUpdate=patches.some(p=>p.path==='' || /^\/child(?:\/data)?$/.test(p.path) || /^\/child\/data\/userSlots(?:\/\d+(?:\/data)?)?$/.test(p.path));
+          const shopsChanged=identityChanged || fullUpdate || patches.some(p=>/^\/child\/data\/shops(?:\/|$)/.test(p.path) || /\/shopPurchases(?:\/|$)/.test(p.path));
           const events=shopsChanged?this.observeShops():{restocked:[],eggPurchases:[]};
           const uiChanged=patches.some(p=>!p.path.endsWith('/secondsUntilRestock'));
-          const feedChanged=patches.some(p=>p.path==='' || /^\/child(?:\/data)?$/.test(p.path) || /^\/child\/data\/userSlots(?:\/\d+(?:\/data)?)?$/.test(p.path) || /^\/child\/data\/userSlots\/\d+\/data\/(inventory|petSlots)(?:\/|$)/.test(p.path));
-          const gardenChanged=identityChanged || patches.some(p=>p.path==='' || /^\/child(?:\/data)?$/.test(p.path) || /^\/child\/data\/userSlots(?:\/\d+(?:\/data)?)?$/.test(p.path) || /^\/child\/data\/userSlots\/\d+\/data\/garden(?:\/|$)/.test(p.path));
-          this.changed(undefined,{type:'state',uiChanged,feedChanged,gardenChanged,...events});
+          const feedChanged=fullUpdate || patches.some(p=>/^\/child\/data\/userSlots\/\d+\/data\/(inventory|petSlots)(?:\/|$)/.test(p.path));
+          const gardenChanged=identityChanged || fullUpdate || patches.some(p=>/^\/child\/data\/userSlots\/\d+\/data\/garden(?:\/|$)/.test(p.path));
+          const teamsChanged=identityChanged || fullUpdate || patches.some(p=>p.path.includes('/petTeams'));
+          this.changed(undefined,{type:'state',uiChanged,feedChanged,gardenChanged,teamsChanged,...events});
         }
       }
       const attempt=this.nativeTeamAttempt;
@@ -1479,7 +1499,9 @@
     status = message; log.unshift(`${new Date().toLocaleTimeString('ko-KR')}  ${message}`); log.length = Math.min(log.length,50);
     if (footer) footer.textContent = message;
   }
+  let teamRevision=0;
   const game = new GameLink(page,(message,event) => {
+    if(!game.root || event?.type==='ready' || event?.teamsChanged)teamRevision++;
     if(!game.root || event?.type==='ready' || event?.gardenChanged)cropRevision++;
     if (message) report(message);
     if(!game.root) { pendingBuy.clear();missingPrices.clear();clearFeeding();readyGeneration=-1;schedulePaint();return; }
@@ -1494,7 +1516,7 @@
     if (footer && footer.textContent!==status) footer.textContent = status;
   },(command,objects,now)=>harvestProtection(objects,command,settings.cropManager,now));
   game.install();
-  const nativeGameTeams=new NativeGameTeams(page,schedulePaint);
+  const nativeGameTeams=new NativeGameTeams(page,()=>{teamRevision++;schedulePaint();});
   function request(url, options = {}) {
     return new Promise((resolve,reject) => {
       GM_xmlhttpRequest({ method: options.method || 'GET', url, anonymous: true, timeout: 15000,
@@ -2223,11 +2245,12 @@
   async function applyTeam(id,job,restore = false) {
     if (!id) return;
     checkJob(job,restore);
-    const data=game.data(), team=requireTeam({...data,petTeams:teamSnapshot()},id);
+    const data=game.data(), team=requireTeam({petTeams:teamSnapshot()},id);
     const ids=members(team);
-    if (sameIds(activeIds(data),ids)) return;
+    if (sameIds(activeIds(data),ids)) return team;
     report(`${restore ? '프리셋 복구' : '프리셋 적용'} · ${team.name || id}`);
     await game.command('ApplyPetTeam',{ teamId:id },next => sameIds(activeIds(next),ids),12000,{stateConfirms:true});
+    return team;
   }
   async function withTeam(kind,job,action) {
     await nativeGameTeams.connect();checkJob(job);
@@ -2507,13 +2530,16 @@
     forecastUI?.dispose();forecastUI=null;
   }
   function closePanel() {
+    cancelHotkey();
     panel.hidden=true;stopForecast();clearTimeout(preservationTimer);
   }
   function go(next) {
+    cancelHotkey();
+    if(next!=='hotkeys')keyUI=null;
     if(next!=='forecast')stopForecast();
     if(next!=='preserve')clearTimeout(preservationTimer);
     dragEgg=''; shadow?.activeElement?.blur(); view=next; refresh(true);
-    if(next==='settings')void refreshNativeTeams();
+    if(next==='settings'||next==='hotkeys')void refreshNativeTeams();
   }
   // Garden, hunger and currency patches need not rebuild unrelated control lists.
   let lastViewState=null;
@@ -2545,9 +2571,14 @@
     placeCropIcon();
     if(panel.hidden)return;
     syncSkinsControl();
-    shadow.querySelector('.connection').textContent=game.root?'● 연결됨':'○ 연결 대기';
+    const connection=shadow.querySelector('.connection'),label=game.root?'● 연결됨':'○ 연결 대기';
+    if(connection.textContent!==label)connection.textContent=label;
     shadow.querySelector('.stop').hidden=!running;
     if(view==='forecast' && forecastUI && forecastUI.catalog===catalog && !force)return;
+    if(view==='hotkeys' && keyUI?.root.isConnected && !force){
+      if(keyUI.revision!==teamRevision){syncHotkeys();placePanel();}
+      return;
+    }
     placePanel();
     // Team options must still follow server patches while a select or text field
     // has focus. Update these controls in place without discarding the user's edit.
@@ -2558,7 +2589,7 @@
     if(unchangedView(force,inventoryView))return;
     content.replaceChildren();
     panel.classList.toggle('home',view==='home');
-    const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',growth:'펫 성장',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',forecast:'일기 예보',settings:'설정' };
+    const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',growth:'펫 성장',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',forecast:'일기 예보',hotkeys:'단축키',settings:'설정' };
     shadow.querySelector('.page-name').textContent=names[view];
     const back=shadow.querySelector('.back'); back.hidden=view==='home';
     if (view==='home') {
@@ -2578,6 +2609,7 @@
         el('div',{class:'menu-row'},button('🔒 인벤토리 잠금',()=>go('locks'),'menu-link'),button('잠금',()=>go('locks'),'pill')));
       if(homePage===2)content.append(
         el('div',{class:'menu-row'},button('🌦️ 일기 예보',()=>go('forecast'),'menu-link'),button('열기',()=>go('forecast'),'pill')),
+        el('div',{class:'menu-row'},button('⌨️ 단축키',()=>go('hotkeys'),'menu-link'),button('지정',()=>go('hotkeys'),'pill')),
         el('div',{class:'menu-row'},button('📷 숨기기',openSkins,'menu-link'),switchFor(!!skinsAPI()?.getConfig?.().enabled,setSkinsEnabled,'스킨·숨기기 전체 적용')),
         el('div',{class:'menu-row'},button('🪑 장식 회수',()=>go('decor'),'menu-link'),button('회수',()=>void pickupDecor('standing'),'pill')),
         el('div',{class:'menu-row'},el('button',{type:'button',text:'📖 도감 보상',class:'menu-link',disabled:!!running,onclick:claimJournalRewards}),
@@ -2597,6 +2629,7 @@
       if (view==='feed') renderFeed();
       if (view==='growth') renderGrowth();
       if (view==='forecast') renderForecast();
+      if (view==='hotkeys') renderHotkeys();
       if (view==='locks') renderInventoryLocks(inventoryView);
       if (view==='preserve') renderPreservation(inventoryView);
       if (view==='decor') renderDecorPickup();
@@ -3249,6 +3282,137 @@
       button.textContent=state==='mixed'?`${label} 개별 적용`:`모든 ${label} ${state==='off'?'꺼짐':'켜짐'}`;button.disabled=state==='empty';
     }
   }
+  const SHORTCUT_NAMES={sell:'펫 판매',cropSell:'작물 판매'};
+  const KEY_NAMES={Minus:'-',Equal:'=',Backquote:'`',BracketLeft:'[',BracketRight:']',Backslash:'\\',
+    Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Space:'Space'};
+  const shortcutText=key=>key?key.split('+').map(code=>KEY_NAMES[code]||code.replace(/^(Key|Digit)/,'').replace(/^Numpad/,'Num ')).join(' + '):'미지정';
+  const shortcutOwner=()=>game.root && (accountKey(game.root,game.selfId)||game.selfId);
+  const shortcutKey=e=>[e.ctrlKey&&'Ctrl',e.altKey&&'Alt',e.shiftKey&&'Shift',e.metaKey&&'Meta',e.code].filter(Boolean).join('+');
+  let keyUI=null,capture=null;
+  function cancelHotkey(){
+    if(!capture)return;
+    const {button:control,key}=capture;capture=null;
+    control.classList.remove('listening');control.textContent=shortcutText(key);
+    control.setAttribute('aria-pressed','false');
+  }
+  function setHotkey(row,key){
+    if(!row.button.isConnected||panel.hidden||row.accountId!==shortcutOwner())return cancelHotkey();
+    const {accountId,action,name}=row;
+    const conflict=key&&keyUI.rows.find(other=>other!==row&&other.key===key);
+    if(conflict){report(`${shortcutText(key)} · ${conflict.name}에 지정된 키입니다. 다른 키를 눌러 주세요.`);return;}
+    const next=settings.hotkeys.filter(b=>b.accountId!==accountId||b.action!==action);
+    if(key)next.push({accountId,action,key});
+    if(next.length>500){report('저장한 단축키가 너무 많습니다. 사용하지 않는 키를 해제하세요.');return;}
+    cancelHotkey();settings.hotkeys=next;save();row.key=key;
+    paintHotkey(row);row.button.blur();
+    report(`${name} · ${key?shortcutText(key)+' 지정':'단축키 해제'}`);
+  }
+  function paintHotkey(row){
+    row.button.textContent=shortcutText(row.key);
+    row.button.classList.toggle('assigned',!!row.key);row.clear.hidden=!row.key;
+  }
+  function shortcutRow(accountId,action,name,key='',unavailable=false){
+    const bind=button('',()=>{
+      if(capture===row){cancelHotkey();return;}
+      cancelHotkey();capture=row;bind.focus({preventScroll:true});
+      bind.classList.add('listening');bind.textContent='키를 누르세요';
+      bind.setAttribute('aria-pressed','true');
+    },'key-bind');
+    const clear=button('×',()=>setHotkey(row,''),'key-clear');
+    const row={accountId,action,name,key,button:bind,clear};
+    bind.disabled=!accountId||unavailable;
+    bind.setAttribute('aria-label',name+' 단축키 지정');bind.setAttribute('aria-pressed','false');
+    clear.setAttribute('aria-label',name+' 단축키 해제');clear.title='단축키 해제';
+    bind.addEventListener('blur',()=>{if(capture===row)cancelHotkey();});
+    paintHotkey(row);keyUI.rows.push(row);
+    return el('div',{class:'key-row'},el('span',{text:name,title:name}),bind,el('div',{class:'key-end'},clear));
+  }
+  function syncHotkeys(){
+    if(!keyUI?.root.isConnected)return;
+    keyUI.revision=teamRevision;
+    const accountId=shortcutOwner(),teams=teamSnapshot();
+    const names=teams?.map(t=>['team:'+t.id,(t.manual?'직접 등록 · ':'')+(t.name?.trim?.()||t.id)]);
+    const signature=JSON.stringify([accountId,names]);
+    if(signature===keyUI.signature)return;
+    cancelHotkey();keyUI.signature=signature;keyUI.rows=[];
+    const saved=new Map(settings.hotkeys.filter(b=>b.accountId===accountId).map(b=>[b.action,b.key]));
+    const list=new Map(names);
+    const rows=Array.from(list,([action,name])=>shortcutRow(accountId,action,name,saved.get(action)));
+    keyUI.count.textContent=teams===null?'동기화 중':list.size+'개';
+    if(!rows.length)rows.push(el('small',{class:'key-empty',text:teams===null?'게임 펫 팀 동기화 대기':'게임에서 펫 팀을 만들면 여기에 표시됩니다.'}));
+    for(const [action,key] of saved)if(action.startsWith('team:')&&!list.has(action))
+      rows.push(shortcutRow(accountId,action,'팀 확인 필요',key,true));
+    keyUI.teams.replaceChildren(...rows);
+    keyUI.sales.replaceChildren(...Object.entries(SHORTCUT_NAMES).map(([action,name])=>shortcutRow(accountId,action,name,saved.get(action))));
+  }
+  function renderHotkeys(){
+    cancelHotkey();
+    const root=el('div',{class:'hotkeys'}),count=el('small'),teams=el('div',{class:'category-body'}),sales=el('div',{class:'category-body'});
+    const section=(label,body,info)=>el('details',{class:'shop-category',open:true},el('summary',{},label,info),body);
+    root.append(el('small',{class:'key-tip',text:'미지정 또는 지정된 키를 누른 뒤 사용할 키를 입력하세요. Ctrl·Alt·Shift 조합도 가능합니다.'}),
+      section('펫 팀',teams,count),section('판매',sales,el('small',{text:'기존 보호 조건 적용'})),
+      el('small',{class:'key-help',text:'Esc로 취소 · ×로 해제'}),el('small',{text:'판매 키는 판매 버튼과 같이 즉시 실행됩니다.'}));
+    content.append(root);keyUI={root,count,teams,sales};syncHotkeys();
+  }
+  function runShortcut(action){
+    if(running){report('진행 중인 작업이 끝난 뒤 실행하세요.');return;}
+    if(action==='sell'){void sell();return;}
+    if(action==='cropSell'){sellCrops();return;}
+    const id=action.slice(5);
+    void run('team',async job=>{
+      if(!game.data().petTeams?.some?.(team=>team?.id===id))await nativeGameTeams.connect();
+      const team=await applyTeam(id,job);
+      report('펫 팀 적용 완료 · '+(team.name||id));
+    });
+  }
+  const consumedKeys=new Set();
+  // Binding edits and imports replace the array. Unbound keys never need a team or account lookup.
+  let indexedBindings;
+  const shortcutsByKey=new Map();
+  function findShortcut(event){
+    if(indexedBindings!==settings.hotkeys){
+      shortcutsByKey.clear();indexedBindings=settings.hotkeys;
+      for(const b of indexedBindings){
+        if(!shortcutsByKey.has(b.key))shortcutsByKey.set(b.key,new Map());
+        shortcutsByKey.get(b.key).set(b.accountId,b);
+      }
+    }
+    return shortcutsByKey.get(shortcutKey(event))?.get(shortcutOwner());
+  }
+  function handleKeys(event){
+    const down=event.type==='keydown',code=event.code;
+    if(consumedKeys.has(code)){
+      if(event.type==='keyup')consumedKeys.delete(code);
+      event.stopImmediatePropagation();event.preventDefault();return;
+    }
+    // Shield shadow inputs before the game's number-row and movement listeners.
+    // Leave native editing, IME composition, Tab and clipboard defaults intact.
+    const inside=event.target===shadow?.host||event.target?.id==='snail-with-skins';
+    if(!inside&&!capture&&(!down||!settings.hotkeys.length||!KEY_CODE.test(code)))return;
+    const target=event.composedPath()[0];
+    if(target?.isContentEditable||target?.closest?.('input,textarea,select,[role="textbox"],[role="combobox"]')){
+      if(inside)event.stopImmediatePropagation();
+      return;
+    }
+    if(!down||!event.isTrusted||event.isComposing||document.hidden)return;
+    if(capture){
+      if(!capture.button.isConnected||panel.hidden||shadow.activeElement!==capture.button){cancelHotkey();return;}
+      event.stopImmediatePropagation();event.preventDefault();
+      if(event.repeat||/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(code))return;
+      if(code)consumedKeys.add(code);
+      if(code==='Escape'){cancelHotkey();return;}
+      if(!KEY_CODE.test(code)){report('다른 키를 눌러 주세요. Esc로 취소할 수 있습니다.');return;}
+      setHotkey(capture,shortcutKey(event));return;
+    }
+    if(!game.root||!settings.hotkeys.length||event.defaultPrevented||
+       (['Space','Enter','NumpadEnter'].includes(code)&&target?.closest?.('button,a,summary,[role="button"]')))return;
+    const binding=findShortcut(event);
+    if(!binding||shadow?.querySelector('.overlay')||target?.closest?.('dialog,[role="dialog"]'))return;
+    event.preventDefault();event.stopImmediatePropagation();consumedKeys.add(code);
+    if(!event.repeat)runShortcut(binding.action);
+  }
+  for(const type of ['keydown','keypress','keyup'])page.addEventListener(type,handleKeys,true);
+  page.addEventListener('blur',()=>{cancelHotkey();consumedKeys.clear();});
   function teamSnapshot() {
     if(game.socket && game.socket.readyState!==1)return null;
     const native=nativeGameTeams.read(game.selfId,game.root);
@@ -3263,6 +3427,7 @@
   async function refreshNativeTeams() {
     await nativeGameTeams.connect();
     if(view==='settings')report(syncTeamControls());
+    if(view==='hotkeys'&&!panel.hidden)syncHotkeys();
   }
   function teamOptions(key,teams) {
     const options=(teams || []).map(t=>[t.id,`${t.manual?'직접 등록 · ':''}${typeof t.name==='string' && t.name.trim()?t.name:t.id}`]);
@@ -3499,6 +3664,14 @@
       .switch{display:inline-flex;flex:none;position:relative;width:35px;height:21px;cursor:pointer}.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}.switch span{width:35px;height:21px;border-radius:12px;background:#ffffff24;pointer-events:none}.switch span:after{content:'';display:block;width:15px;height:15px;border-radius:50%;background:#d7dedb;margin:3px;transition:transform .15s}.switch input:checked+span{background:#498060}.switch input:checked+span:after{transform:translateX(14px);background:#f1fff6}.switch input:focus-visible+span{outline:2px solid #6caf84;outline-offset:3px}
       select,input:not([type=checkbox]){background:#161d1acc;border:1px solid #ffffff26;border-radius:4px;padding:5px;max-width:100%;min-width:0}select option{background:#252e29;color:#e5e8e9}.row select{max-width:175px}.row input[type=number]{width:84px}.body>input{width:100%;margin:8px 0}.body>button{margin:6px 5px 3px 0}.primary{background:#3e664b;border-color:#6a9876;color:#f2fff6}.primary:hover{background:#4a775a}.item{display:flex;align-items:center;gap:9px;flex:1;min-width:0}.item img,.fallback{width:25px;height:25px;object-fit:contain;image-rendering:pixelated;flex:none}.fallback{text-align:center;line-height:25px}.grip{color:#88998f;cursor:grab;user-select:none}.arrows{display:flex;flex-direction:column;gap:2px}.arrows button{font-size:10px;padding:0 5px;border-radius:4px}
       .shop-category{margin-top:7px;border:1px solid #ffffff1b;border-radius:5px;overflow:hidden}.shop-category summary{cursor:pointer;display:flex;align-items:center;gap:7px;padding:7px 8px;background:#ffffff05;list-style:none;font-weight:600;user-select:none}.shop-category summary::-webkit-details-marker{display:none}.shop-category summary:before{content:'›';font-size:17px;line-height:1;color:#9eaea4;transition:transform .12s}.shop-category[open]>summary:before,.feed-pet[open]>summary:before{transform:rotate(90deg)}.shop-category summary small{margin:0 0 0 auto;font-size:10px;font-weight:400}.category-body{padding:0 8px}.category-body .row:last-child{border-bottom:0}
+      .hotkeys .key-tip{margin:3px 1px 10px;line-height:1.65}.key-help{margin:10px 0 4px;color:#c0cfc5}
+      .key-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(88px,35%) 20px;gap:6px;align-items:center;padding:6px 0}
+      .key-row+.key-row{border-top:1px solid #ffffff10}.key-row>span{overflow-wrap:anywhere;font-size:12px}
+      .key-bind{padding:5px 3px;min-height:29px;overflow-wrap:anywhere;color:#b4c1b8;font-size:11px}
+      .key-bind.assigned{background:#3b684842;border-color:#658b70;color:#c3ebca;font-weight:600}
+      .key-bind.listening{background:#73593266;border-color:#d3a868;color:#ffdfab}
+      .key-clear{border:0;background:none;color:#aab3ae;font-size:16px;line-height:1;width:20px;padding:5px 0}
+      .key-clear:hover{color:#ffbfac;background:#c3786933}.key-empty{padding:9px 0}
       .seed-badge{display:inline-block;font-size:9px;font-weight:500;line-height:1.5;white-space:nowrap;padding:0 4px;margin-left:4px;border:1px solid var(--badge);border-radius:4px;color:var(--badge);background:color-mix(in srgb,var(--badge) 10%,transparent);vertical-align:middle}
       .lock-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:8px}.crop-lock{padding:7px 3px;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0}.crop-lock img{width:32px;height:32px;object-fit:contain;image-rendering:pixelated}.crop-lock .crop-name{font-size:10px;overflow-wrap:anywhere}.crop-lock[data-lock=locked]{border-color:#67957a;background:#34554055}.crop-lock[data-lock=mixed]{border-style:dashed}.crop-lock small{font-size:10px}
       .crop-stats{display:flex;flex-direction:column;gap:5px}.crop-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.crop-metric{border:1px solid #ffffff1b;border-radius:4px;padding:5px 2px;text-align:center;min-width:0}.crop-metric.complete{background:#42674277;border-color:#7a9c65}.metric-icons{display:flex;justify-content:center;align-items:center;gap:2px;height:22px}.metric-icons img,.goal-options img{width:21px;height:21px;object-fit:contain;image-rendering:pixelated}.crop-metric b{display:block;font-size:12px}.crop-metric small{font-size:9px;margin:1px 0 0;overflow-wrap:anywhere}.crop-total{display:flex;justify-content:space-between;border:1px solid #ffffff1b;border-radius:4px;padding:6px 8px;margin-top:6px}.crop-info{font-size:10px;color:#b5c3bb;margin:5px 0}.goal-row{display:flex;gap:7px;align-items:center;padding:6px 0;border-bottom:1px solid #ffffff10}.goal-row>small{width:39px;flex:none}.goal-options{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.goal-options label{display:flex;align-items:center;gap:2px;font-size:10px}.goal-options input[type=checkbox]{margin:0;accent-color:#6caf84}.goal-options input[type=number]{width:55px}.crop-manager .pot-actions button{font-size:11px}
