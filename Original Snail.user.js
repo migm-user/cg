@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.10.1
+// @version      1.10.3
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.10.1', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.10.3', KEY = 'snail-in-cherry.settings.v1';
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
   const COLS = 20, ROWS = 10, CAPACITY = 98;
@@ -228,7 +228,7 @@
     autoBuy: false, autoStore: false, autoFeed: false, buy: {},
     feed: { potionDefault:true,allowLockedPotions:true,allowLockedCrops:true,allowed:{},openEggs:[],openPets:[],webhook:{enabled:false,url:''} },
     eggs: { order: [], enabled: {}, direction: '좌' },
-    cropManager: {iconVisible:false,iconPosition:null,minSize:100,selected:{},conditions:{...FRUIT_MONITOR_CONDITION_DEFAULTS},cropsOpen:false,goalsOpen:false,protectHarvest:true,sortDirection:'desc'},
+    cropManager: {iconVisible:false,iconPosition:null,minSize:100,selected:{},conditions:{...FRUIT_MONITOR_CONDITION_DEFAULTS},cropsOpen:false,goalsOpen:false,protectHarvest:true,harvestPreserved:true,sortDirection:'desc'},
     pots: { selected: {} },
     decorPickup: { selected: {}, autoStore: false },
     cleanse: { selected: {} }, rooms: defaultRooms(false),
@@ -266,7 +266,7 @@
     }
     if(raw.cropManager) {
       const source=raw.cropManager,target=s.cropManager;
-      for(const key of ['iconVisible','cropsOpen','goalsOpen','protectHarvest'])bool(source,key,target);
+      for(const key of ['iconVisible','cropsOpen','goalsOpen','protectHarvest','harvestPreserved'])bool(source,key,target);
       if(own(source,'sortDirection')) {
         if(!['asc','desc'].includes(source.sortDirection))throw Error('대상 작물 정렬 설정 오류');
         target.sortDirection=source.sortDirection;
@@ -941,7 +941,7 @@
     if(!finite(crop?.baseSellPrice)||!finite(crop.maxSizeMultiplier)||!finite(slot.size)||!Array.isArray(slot.mutations))return null;
     const modifiers=slot.mutations.map(id=>catalog.mutations?.[id]);
     if(modifiers.some(m=>!finite(m?.coinMultiplier)||!m.group))return null;
-    // Native v2162 preservation uses the unbonused produce sale price.
+    // Preservation uses the unbonused produce sale price.
     const growth=modifiers.find(m=>m.group==='Growth')?.coinMultiplier ?? 1;
     const weather=1+modifiers.reduce((sum,m)=>sum+(m.group==='Growth'?0:m.coinMultiplier-1),0);
     const progress=(Math.min(100,Math.max(50,Math.round(slot.size)))-50)/50;
@@ -949,9 +949,19 @@
     return Number.isSafeInteger(price)&&price>=0?price:null;
   }
   const pottedPlants=inventory=>inventory?.items?.filter(item=>item?.itemType==='Plant'&&typeof item.species==='string') || [];
-  const plantLocked=(inventory,plant)=>foodLocked(inventory,plant)||inventory.favoritedItemIds?.includes(plant.species);
-  const preservableFruit=(slot,now)=>!!growSlotStamp(slot)&&Number.isInteger(slot.slotId)&&slot.slotId>=0&&
+  // Plant locks use the individual pot ID. The species key belongs to the seed.
+  const plantLocked=(inventory,plant)=>foodLocked(inventory,plant);
+  const preservableFruit=(slot,now)=>Number.isInteger(slot?.slotId)&&slot.slotId>=0&&typeof slot.species==='string'&&finite(slot.startTime)&&
     slot.preserved!==true&&slot.locked!==true&&slot.isLocked!==true&&finite(slot.endTime)&&slot.endTime<=now;
+  function duplicateIds(items,key) {
+    const seen=new Set(),duplicates=new Set();
+    for(const item of items) {
+      const id=item?.[key];
+      if(seen.has(id))duplicates.add(id);
+      else seen.add(id);
+    }
+    return duplicates;
+  }
   function atPreservationStation(position,map) {
     if(!Number.isInteger(position?.x)||!Number.isInteger(position?.y))return false;
     if(map?.locations && Number.isInteger(map.cols)) {
@@ -1056,17 +1066,21 @@
   }
   function harvestEligible(tile,fruit,tileIndex,options,now) {
     return !!fruit&&managesFruit(options.selected,tile,fruit)&&!!growSlotStamp(fruit)&&fruit.locked!==true&&
+      (options.harvestPreserved||fruit.preserved!==true)&&
       finite(fruit.endTime)&&fruit.endTime<=now&&inspectFruit(fruit,tileIndex,0,tile.species,now,options.conditions,options.minSize).basic;
   }
   function harvestProtection(objects,command,options,now) {
-    if(command?.type!=='HarvestCrop'||!options.protectHarvest||!Object.values(options.selected).some(Boolean)||
-      !Object.values(options.conditions).some(Boolean))return '';
+    if(command?.type!=='HarvestCrop')return '';
+    const protectIncomplete=options.protectHarvest&&Object.values(options.conditions).some(Boolean);
+    if((!protectIncomplete&&options.harvestPreserved)||!Object.values(options.selected).some(Boolean))return '';
     const tile=objects?.[command.slot];
     if(tile?.objectType!=='plant')return '수확 보호 · 열매 위치 확인 대기';
     const fruit=harvestFruit(tile,command.slotsIndex);
     if(!fruit)return (managesFruit(options.selected,tile)||tile.slots?.some?.(slot=>managesFruit(options.selected,tile,slot)))?
       '수확 보호 · 열매 정보 확인 대기':'';
     if(!managesFruit(options.selected,tile,fruit))return '';
+    if(!options.harvestPreserved&&fruit.preserved===true)return '수확 보호 · 보존된 열매';
+    if(!protectIncomplete)return '';
     const row=inspectFruit(fruit,command.slot,0,tile.species,now,options.conditions,options.minSize);
     return row.basic?'':row.unknown?'수확 보호 · 완료 조건 확인 대기':'수확 보호 · 완료 조건 미달';
   }
@@ -2037,7 +2051,10 @@
       throw Error('마을의 작물 보존소에 서서 다시 눌러 주세요.');
   }
   function heldItem() {
-    const held=mySlot(game.root,game.selfId)?.heldItem;
+    const slot=mySlot(game.root,game.selfId);
+    // Current rooms publish the hand in userSlots[i].data, including an empty hand.
+    // Only use the legacy field if the current field is absent.
+    const held=own(slot?.data,'heldItem')?slot.data.heldItem:slot?.heldItem;
     if(!held || (held.itemId!==null && typeof held.itemId!=='string') || !finite(held.decorRotation))
       throw Error('손에 든 아이템 동기화 대기 · 게임에서 화분을 한 번 들어 주세요.');
     return {itemId:held.itemId,decorRotation:held.decorRotation};
@@ -2058,17 +2075,18 @@
       const plants=pottedPlants(inventory).filter(plant=>species===undefined?plant.id===original.itemId:potGroup(plant.species,catalog)===species);
       if(!plants.length)throw Error(species===undefined?'인벤토리의 화분에 담긴 작물을 손에 들어 주세요.':'선택한 종류의 화분 작물이 없습니다.');
       const targets=[],now=game.serverNow()??Date.now();
-      const inventoryIds=inventory.items.map(item=>item?.id);
+      const duplicateItems=duplicateIds(inventory.items,'id');
       for(const plant of plants) {
         if(plantLocked(inventory,plant))continue;
-        if(typeof plant.id!=='string'||!plant.id||inventoryIds.indexOf(plant.id)!==inventoryIds.lastIndexOf(plant.id)||!Array.isArray(plant.slots))
+        if(typeof plant.id!=='string'||!plant.id||duplicateItems.has(plant.id)||!Array.isArray(plant.slots))
           throw Error('화분의 개별 식별 정보 확인 대기');
-        const slotIds=plant.slots.map(slot=>slot?.slotId);
-        for(const slot of plant.slots.filter(fruit=>preservableFruit(fruit,now))) {
-          if(slotIds.indexOf(slot.slotId)!==slotIds.lastIndexOf(slot.slotId))throw Error('열매의 개별 식별 정보 확인 대기');
+        const duplicateSlots=duplicateIds(plant.slots,'slotId');
+        for(const slot of plant.slots) {
+          if(!preservableFruit(slot,now))continue;
+          if(duplicateSlots.has(slot.slotId))throw Error('열매의 개별 식별 정보 확인 대기');
           const cost=preservationCost(slot,catalog);
           if(cost===null)throw Error('보존 비용을 확인할 수 없습니다. 작물 정보가 로드된 뒤 다시 시도하세요.');
-          targets.push({itemId:plant.id,plantStamp:JSON.stringify([plant.species,plant.plantedAt]),slotId:slot.slotId,stamp:growSlotStamp(slot),species:slot.species,cost});
+          targets.push({itemId:plant.id,plantSpecies:plant.species,plantedAt:plant.plantedAt,slotId:slot.slotId,stamp:growSlotStamp(slot),cost});
         }
       }
       if(!targets.length){report('보존할 열매가 없습니다. 잠긴 화분·열매, 이미 보존된 열매, 성장 중인 열매는 제외됩니다.');return;}
@@ -2089,8 +2107,8 @@
       const currentTarget=target=>{
         const current=game.data(),inv=current.inventory;
         if(!Array.isArray(inv.favoritedItemIds))throw Error('잠금 정보 동기화 대기');
-        const plant=pottedPlants(inv).find(item=>item.id===target.itemId);
-        if(!plant||JSON.stringify([plant.species,plant.plantedAt])!==target.plantStamp||plantLocked(inv,plant))return false;
+        const plant=inv.items.find(item=>item?.itemType==='Plant'&&item.id===target.itemId);
+        if(!plant||plant.species!==target.plantSpecies||plant.plantedAt!==target.plantedAt||plantLocked(inv,plant))return false;
         const slot=plant.slots?.find(fruit=>fruit?.slotId===target.slotId);
         if(!preservableFruit(slot,game.serverNow()??Date.now())||growSlotStamp(slot)!==target.stamp)return false;
         if(preservationCost(slot,catalog)!==target.cost){throw Error('보존 비용이 바뀌었습니다. 다시 선택해 주세요.');}
@@ -2110,7 +2128,8 @@
           }
           await game.command('Preserve',{itemId:target.itemId,growSlotIdx:target.slotId},next=>
             next.inventory.items.some(item=>item?.itemType==='Plant'&&item.id===target.itemId&&
-              item.slots?.some(fruit=>fruit?.slotId===target.slotId&&fruit.species===target.species&&fruit.preserved===true)),
+              item.species===target.plantSpecies&&item.plantedAt===target.plantedAt&&
+              item.slots?.some(fruit=>fruit?.slotId===target.slotId&&fruit.preserved===true&&growSlotStamp(fruit)===target.stamp)),
             12000,{stateConfirms:true});
           report(`작물 보존 · ${++done}/${targets.length}개 확인`);
         }
@@ -2483,24 +2502,26 @@
     return el('div',{ class:'item' },url ? el('img',{ src:url,alt:'',loading:'lazy',onerror:event => event.target.hidden=true }) : el('span',{ text:type==='Egg'?'🥚':'✦',class:'fallback' }),
       el('div',{ class:'grow' },el('div',{class:'label'},title(type,id),...shopBadges(type,id)),el('small',{ text:subtitle })));
   }
-  let forecastUI=null;
+  let forecastUI=null,preservationTimer=null;
   function stopForecast() {
     forecastUI?.dispose();forecastUI=null;
   }
   function closePanel() {
-    panel.hidden=true;stopForecast();
+    panel.hidden=true;stopForecast();clearTimeout(preservationTimer);
   }
   function go(next) {
     if(next!=='forecast')stopForecast();
+    if(next!=='preserve')clearTimeout(preservationTimer);
     dragEgg=''; shadow?.activeElement?.blur(); view=next; refresh(true);
     if(next==='settings')void refreshNativeTeams();
   }
   // Garden, hunger and currency patches need not rebuild unrelated control lists.
   let lastViewState=null;
-  function unchangedView(force) {
-    if(!['buy','growth','cleanse'].includes(view)){lastViewState=null;return false;}
+  function unchangedView(force,inventoryView) {
+    if(!inventoryView&&!['buy','growth','cleanse'].includes(view)){lastViewState=null;return false;}
     let state;
-    try {
+    if(inventoryView)state=[!!running,inventoryView.ready,inventoryView.locksReady,inventoryView.rows];
+    else try {
       const data=game.data();
       if(view==='growth'){
         state=[!!running,xpSupply(data),data.petSlots?.slice(0,3).map(p=>p && [p.id,p.petSpecies,p.name,p.targetScale,p.xp])];
@@ -2533,7 +2554,8 @@
     if(view==='settings')syncTeamControls();
     // Background work must not replace an input while the user is editing it.
     if (!force && (dragEgg || (content.contains(shadow.activeElement) && shadow.activeElement?.matches('input:not([type=checkbox]),select')))) return;
-    if(unchangedView(force))return;
+    const inventoryView=view==='preserve'||view==='locks'?inventoryOverview():null;
+    if(unchangedView(force,inventoryView))return;
     content.replaceChildren();
     panel.classList.toggle('home',view==='home');
     const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',growth:'펫 성장',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',forecast:'일기 예보',settings:'설정' };
@@ -2575,8 +2597,8 @@
       if (view==='feed') renderFeed();
       if (view==='growth') renderGrowth();
       if (view==='forecast') renderForecast();
-      if (view==='locks') renderInventoryLocks();
-      if (view==='preserve') renderPreservation();
+      if (view==='locks') renderInventoryLocks(inventoryView);
+      if (view==='preserve') renderPreservation(inventoryView);
       if (view==='decor') renderDecorPickup();
       if (view==='pot') renderPot();
       if (view==='cleanse') renderCleanse();
@@ -2702,42 +2724,62 @@
       const node=el('span',{class:'seed-badge',text:name});node.style.setProperty('--badge',color);return node;
     });
   }
-  function renderInventoryLocks() {
+  // Keep item IDs out of the display cache. Actions always resolve the current inventory again.
+  function inventoryOverview() {
     let inventory;try{inventory=game.data().inventory;}catch{}
+    const result={ready:!!inventory,locksReady:Array.isArray(inventory?.favoritedItemIds),rows:[]};
+    clearTimeout(preservationTimer);
+    if(!inventory)return result;
+    if(view==='locks'){
+      result.rows=inventoryCropGroups(inventory,catalog).map(({id,items,locked,invalid,state})=>({id,count:items.length,locked,invalid,state}));
+      return result;
+    }
+    const groups=new Map(),now=game.serverNow()??Date.now();
+    let next=Infinity;
+    for(const plant of pottedPlants(inventory)){
+      const id=potGroup(plant.species,catalog);
+      if(!groups.has(id))groups.set(id,{id,count:0,ready:0});
+      const group=groups.get(id);group.count++;
+      if(plantLocked(inventory,plant)||!Array.isArray(plant.slots))continue;
+      for(const slot of plant.slots){
+        if(!preservableFruit(slot,Infinity))continue;
+        if(slot.endTime<=now)group.ready++;
+        else next=Math.min(next,slot.endTime);
+      }
+    }
+    // A fruit can ripen without a new inventory patch. Wake only at the next maturity.
+    if(finite(next))preservationTimer=setTimeout(()=>{if(view==='preserve'&&!panel.hidden)refresh();},Math.min(2147483647,next-now+50));
+    result.rows=journalOrder(catalog,'Produce',[...groups.keys()]).map(id=>groups.get(id));
+    return result;
+  }
+  function renderInventoryLocks({ready,locksReady,rows:groups}) {
     content.append(el('p',{text:'인벤토리에 있는 작물만 표시합니다. 그림을 누르면 같은 종류를 모두 잠그거나 풉니다. 일부만 잠겨 있으면 모두 잠급니다.'}),el('small',{text:'🔒 모두 잠김 · 🔓 모두 해제 · 🔓/🔒 일부 잠김. 보관함·씨앗·펫에는 적용하지 않습니다.'}));
-    const groups=inventoryCropGroups(inventory,catalog),grid=el('div',{class:'lock-grid'});
-    if(!inventory)content.append(el('p',{text:'인벤토리 동기화 대기'}));
+    const grid=el('div',{class:'lock-grid'});
+    if(!ready)content.append(el('p',{text:'인벤토리 동기화 대기'}));
     else if(!groups.length)content.append(el('p',{text:'인벤토리에 작물이 없습니다.'}));
     for(const group of groups) {
       const name=title('Produce',group.id),state=group.state==='locked'?'🔒':group.state==='unlocked'?'🔓':'🔓/🔒';
       const control=button('',()=>void lockCropSpecies(group.id,group.state!=='locked'),'crop-lock');
-      control.dataset.species=group.id;control.dataset.lock=group.state;control.disabled=!!running||group.invalid>0||!Array.isArray(inventory.favoritedItemIds);
+      control.dataset.species=group.id;control.dataset.lock=group.state;control.disabled=!!running||group.invalid>0||!locksReady;
       control.setAttribute('aria-label',`${name} ${group.state==='locked'?'모두 잠금 해제':'모두 잠금'}`);
       const url=sprite('Produce',group.id);
-      control.append(url?el('img',{src:url,alt:name,loading:'lazy',onerror:e=>e.target.hidden=true}):el('span',{text:'🌱'}),el('span',{class:'crop-name',text:name}),el('span',{text:state}),el('small',{text:`${group.locked}/${group.items.length}개 잠김`}));
+      control.append(url?el('img',{src:url,alt:name,loading:'lazy',onerror:e=>e.target.hidden=true}):el('span',{text:'🌱'}),el('span',{class:'crop-name',text:name}),el('span',{text:state}),el('small',{text:`${group.locked}/${group.count}개 잠김`}));
       if(control.disabled)control.title=running?'작업 진행 중':group.invalid?'개별 아이템 ID 확인 필요':'잠금 정보 동기화 대기';
       grid.append(control);
     }
     content.append(grid);
   }
-  function renderPreservation() {
+  function renderPreservation({ready:loaded,locksReady,rows}) {
     content.append(el('p',{text:'마을의 작물 보존소에서 그림을 누르면 해당 종류의 화분에 담긴 열매를 모두 보존합니다.'}),
       el('small',{text:'열매의 판매가만큼 코인이 듭니다. 잠긴 화분과 열매, 이미 보존된 열매, 성장 중인 열매는 제외합니다.'}));
-    let inventory;try{inventory=game.data().inventory;}catch{}
-    if(!inventory){content.append(el('p',{text:'인벤토리 동기화 대기'}));return;}
-    const groups=new Map(),now=game.serverNow()??Date.now();
-    for(const plant of pottedPlants(inventory)) {
-      const id=potGroup(plant.species,catalog);
-      if(!groups.has(id))groups.set(id,{count:0,ready:0});
-      const group=groups.get(id);group.count++;
-      if(!plantLocked(inventory,plant)&&Array.isArray(plant.slots))group.ready+=plant.slots.filter(slot=>preservableFruit(slot,now)).length;
-    }
-    if(!groups.size){content.append(el('p',{text:'인벤토리에 화분에 담긴 작물이 없습니다.'}));return;}
+    if(!loaded){content.append(el('p',{text:'인벤토리 동기화 대기'}));return;}
+    if(!rows.length){content.append(el('p',{text:'인벤토리에 화분에 담긴 작물이 없습니다.'}));return;}
+    if(!locksReady)content.append(el('p',{text:'잠금 정보 동기화 대기'}));
     const grid=el('div',{class:'lock-grid'});
-    for(const id of journalOrder(catalog,'Produce',[...groups.keys()])) {
-      const {count,ready}=groups.get(id),name=title('Produce',id),url=sprite('Produce',id);
+    for(const {id,count,ready} of rows) {
+      const name=title('Produce',id),url=sprite('Produce',id);
       const control=el('button',{type:'button',class:'crop-lock',ariaLabel:`${name} 종류 보존`,
-        disabled:!!running||!ready||!Array.isArray(inventory.favoritedItemIds),onclick:()=>preserveCrops(id)},
+        disabled:!!running||!ready||!locksReady,onclick:()=>preserveCrops(id)},
         url?el('img',{src:url,alt:'',loading:'lazy',onerror:e=>e.target.hidden=true}):el('span',{text:'🌱'}),
         el('span',{class:'crop-name',text:name}),el('small',{text:`화분 ${count}개`}),el('small',{text:`열매 ${ready}개 가능`}));
       control.dataset.species=id;grid.append(control);
@@ -2798,6 +2840,11 @@
         report(`수확 보호 ${value?'On':'Off'}`);
       },'미완료 열매 수확 보호');
       conditions.append(row('미완료 열매 수확 보호',protection,'대상 작물에 적용됩니다.'));
+      const harvestPreserved=switchFor(options.harvestPreserved,value=>{
+        settings.cropManager.harvestPreserved=value;
+        report(`보존된 작물 수확 ${value?'On':'Off'}`);
+      },'보존된 작물 수확');
+      conditions.append(row('보존된 작물 수확',harvestPreserved,'끄면 대상 작물의 보존 열매는 직접 수확과 일괄 수확에서 제외됩니다.'));
       for(const [name,ids] of [['색 변이',['Rainbow','Gold']],['기상',['Thundercharged','Thunderstruck','Wet','Chilled','Frozen']],['달 변이',['Ambercharged','Ambershine','Dawncharged','Dawnlit']]]) {
         const group=el('div',{class:'goal-options'});
         for(const id of ids) {
@@ -2817,12 +2864,13 @@
       const stop=el('div',{class:'pot-actions',hidden:true},button('작물 수확 중지',stopCurrentJob,'crop-stop'));
       root.append(el('div',{class:'pot-actions'},harvest),stats,total,notice,crops,goals,
         el('small',{text:'❌ 조건 미달 · 🫧 강화로 해결할 수 없어 세정제가 필요한 열매(보존 열매 제외).'}),stop);
-      cropContent.append(root);cropManagerUI={root,stats,total,notice,crops,goals,cropSummary,choices,sortButtons,checks,size,protection,harvest,stop,choiceSignature:'',resultSignature:''};
+      cropContent.append(root);cropManagerUI={root,stats,total,notice,crops,goals,cropSummary,choices,sortButtons,checks,size,protection,harvestPreserved,harvest,stop,choiceSignature:'',resultSignature:''};
     }
     const ui=cropManagerUI;
     ui.harvest.disabled=!!running;
     ui.stop.hidden=running?.kind!=='cropHarvest';
     ui.protection.querySelector('input').checked=options.protectHarvest;
+    ui.harvestPreserved.querySelector('input').checked=options.harvestPreserved;
     let data=null;try{data=game.data();}catch{}
     if(ui.availableRevision!==cropRevision || ui.availableCatalog!==catalog) {
       const available=new Set(Object.keys(catalog.plants || {}).filter(id=>catalog.plants[id]?.crop));
