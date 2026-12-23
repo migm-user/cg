@@ -2,8 +2,8 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.9.6
-// @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·스킨과 설정 백업
+// @version      1.9.9
+// @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
 // @match        https://magicgarden.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.9.6', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.9.9', KEY = 'snail-in-cherry.settings.v1';
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
   const COLS = 20, ROWS = 10, CAPACITY = 98;
@@ -41,13 +41,63 @@
   const quantity = item => finite(item?.quantity) ? Math.max(0, item.quantity) : 1;
   const itemId = item => String(item?.[FIELDS[item?.itemType]] || '');
   const choiceKey = item => `${item.itemType}:${itemId(item)}`;
+  // v2315 is the last opt-in catalog. Old settings omit unchecked keys.
+  // Keep this baseline fixed so future releases and imports retain the same defaults.
+  const OPT_IN_SHOP_ITEMS={
+    Seed:new Set('Carrot Cabbage Strawberry Aloe Beet Daisy PurpleDaisy Clover FourLeafClover Rose FavaBean Delphinium Snowdrop SnowdropDouble Blueberry Apple OrangeTulip Tomato Daffodil Corn Watermelon Echeveria Pumpkin Cattail VariegatedCattail Pear Gentian Lavender Coconut PineTree Banana Leek Lily Saffron Cardoon Camellia Squash Peach BurrosTail Persimmon Mushroom Cactus Bamboo Eggplant PricklyPear VioletCort Chrysanthemum Date Grape Poinsettia Habanero Pepper Ube Milkcap Lemon PassionFruit DragonFruit Cacao Lychee Sunflower Marigold Dawnbreaker Emberbloom Embercrown Starweaver ThunderCelestial ThunderCelestialShroomPlant DawnCelestial MoonCelestial GhostPlant Foxfire Witchfire DeadlyNightshade'.split(' ')),
+    Egg:new Set('CommonEgg UncommonEgg RareEgg LegendaryEgg SnowEgg DawnEgg ThunderEgg AmberEgg HorseEgg MythicalEgg SpookyEgg WinterEgg'.split(' ')),
+    Tool:new Set('WateringCan PlanterPot CropCleanser HydroCleanser LunarCleanser Camera WetPotion ChilledPotion DawnlitPotion DawnboundPotion Shovel CarvingKnife FrozenPotion ThunderstruckPotion ThunderchargedPotion AmberlitPotion AmberboundPotion GoldPotion ReplenishPotion XPPotion RainbowPotion DawnCapsule AmberCapsule RainWardShard SnowWardShard ThunderWardShard HungerShard XPShard StrengthShard'.split(' ')),
+    Decor:new Set('SmallRock MediumRock LargeRock HayBale StringLights ColoredStringLights PaperLantern FanousLantern SmallGravestone WoodCaribou WoodBench WoodStoolShort WoodStool WoodArch WoodPergola WoodBridge WoodLampPost WoodOwl WoodFrog WoodBirdhouse WoodWindmill MediumGravestone StoneCaribou StoneBench StoneArch StoneBridge StoneLampPost StoneGnome StoneGnomess StoneBirdbath StonePedestal LargeGravestone MarbleCaribou MarbleBench MarbleArch MarbleBridge MarblePedestal MarbleLampPost MarbleBlobling MarbleKnight MarbleFountain StoneMoonGate StoneTorch StoneFirepit MiniFairyCottage Cauldron HauntLamp CroakwardenLamp HaySheave Spiderweb StoneGargoyle WindchimeMoon WindchimeStar WindSpinner WindTurner StrawScarecrow MiniFairyForge MiniFairyKeep MiniWizardTower MiniFairyCastle FeedingTrough DecorShed PetHutch SeedSilo ToolShack WeatherStation BoobooBooth'.split(' '))
+  };
+  function buyEnabled(settings,type,id) {
+    const key=type+':'+id;
+    if(own(settings.buy,key))return settings.buy[key]===true;
+    return !!id && own(OPT_IN_SHOP_ITEMS,type) && !OPT_IN_SHOP_ITEMS[type].has(id);
+  }
+  const SHOP_CATEGORIES={Seed:'씨앗',Egg:'알',Tool:'도구',Decor:'장식'};
+  const SPECIAL_SHOPS=['Amber','Dawn','Thunder','Snow','Rain','Event'];
+  const NORMAL_SHOPS=new Set(['seed','egg','tool','decor','normal']);
+  const rarityLabel=name=>name==='Mythical'?'Mythic':name;
+  function shopSources(catalog,type,id,entry) {
+    const shops=entry.eligibleShops;
+    if(Array.isArray(shops)&&shops.length)return shops;
+    const parent=type==='Seed' && catalog.plants?.[id]?.rareCropOf;
+    return parent?catalog.plants?.[parent]?.seed?.eligibleShops || []:[];
+  }
+  function shopBulkGroups(catalog,items) {
+    const all=[],grades=new Map(),shops=new Map(SPECIAL_SHOPS.map(name=>[name,[]]));
+    const order=(catalog.enums?.rarity || ['Common','Uncommon','Rare','Legendary','Mythic','Divine','Celestial']).map(rarityLabel);
+    for(const {id,type,entry,live} of items) {
+      // A sold-out listing still participates. Never opt into credit-only listings.
+      const info=live?{...entry,...live.item}:entry;
+      if(![info.coinPrice,info.dustPrice].some(price=>finite(price)&&price>=0))continue;
+      all.push(id);
+      const eligible=shopSources(catalog,type,id,entry);
+      const sources=eligible.length?eligible:
+        live?[live.shop]:entry.eligibleShops==null?['normal']:['Event'];
+      const buckets=new Set();
+      for(const source of sources){
+        const name=String(source).toLowerCase().replace(/[ _-]|shop$/g,'');
+        if(NORMAL_SHOPS.has(name)){
+          const grade=rarityLabel(info.rarity)||'Unranked';
+          if(!grades.has(grade))grades.set(grade,[]);
+          buckets.add(grades.get(grade));
+        }else{
+          const special=SPECIAL_SHOPS.find(s=>s.toLowerCase()===name);
+          buckets.add(shops.get(special || 'Event'));
+        }
+      }
+      for(const bucket of buckets)bucket.push(id);
+    }
+    return {all,grades:[...grades].sort(([a],[b])=>order.indexOf(b)-order.indexOf(a)),shops};
+  }
   // Public /data verified 2026-09-27 (v1294); used only when catalog fields are absent.
   const TOOL_LIMIT_FALLBACK = {
     WateringCan:99,CropCleanser:199,ChilledPotion:99,FrozenPotion:99,
     ReplenishPotion:99,XPPotion:99,RainbowPotion:99,
     WetPotion:1,DawnlitPotion:1,AmberlitPotion:1,GoldPotion:1,Shovel:1,Camera:1
   };
-  const CLEANSER_GROUPS={CropCleanser:['Hydro','Lunar'],HydroCleanser:['Hydro'],LunarCleanser:['Lunar']};
+  const CLEANSER_GROUPS={HydroCleanser:['Hydro'],LunarCleanser:['Lunar']};
   // v2198 introduced these tools before the public /data extractor caught up.
   const WEATHER_TOOL_RELEASE=[
     ['HydroCleanser','Hydro Cleanser',1000000,'Rare','Tool'],
@@ -70,7 +120,7 @@
     for(const [id,name,coinPrice,rarity,shop,grantedMutation] of WEATHER_TOOL_RELEASE) {
       const entry=items[id];
       const fallback={name,coinPrice,rarity,eligibleShops:[shop],maxInventoryQuantity:99,isOneTimePurchase:false,
-        sprite:`${API}/assets/sprites/items/${id}.png?v=2315`,
+        sprite:`${API}/assets/sprites/items/${id}.png?v=2531`,
         ...(grantedMutation?{grantedMutation}:{clearsMutationGroups:CLEANSER_GROUPS[id]})};
       items[id]=releasePresent?{...fallback,...entry}:{...entry,...fallback};
     }
@@ -178,7 +228,7 @@
     autoBuy: false, autoStore: false, autoFeed: false, buy: {},
     feed: { potionDefault:true,allowLockedPotions:true,allowLockedCrops:true,allowed:{},openEggs:[],openPets:[],webhook:{enabled:false,url:''} },
     eggs: { order: [], enabled: {}, direction: '좌' },
-    cropManager: {iconVisible:false,iconPosition:null,minSize:100,selected:{},conditions:{...FRUIT_MONITOR_CONDITION_DEFAULTS},cropsOpen:false,goalsOpen:false,protectHarvest:true,sortDirection:'asc'},
+    cropManager: {iconVisible:false,iconPosition:null,minSize:100,selected:{},conditions:{...FRUIT_MONITOR_CONDITION_DEFAULTS},cropsOpen:false,goalsOpen:false,protectHarvest:true,sortDirection:'desc'},
     pots: { selected: {} },
     decorPickup: { selected: {}, autoStore: false },
     cleanse: { selected: {} }, rooms: defaultRooms(false),
@@ -397,7 +447,32 @@
   function maxStrength(pet, catalog) {
     const entry = catalog?.pets?.[pet?.petSpecies];
     if (!entry || !finite(entry.maxScale) || !finite(pet?.targetScale)) return null;
-    return Math.max(0, Math.floor((entry.maxScale > 1 ? (pet.targetScale-1)/(entry.maxScale-1) : 0)*20+80));
+    if(pet.targetScale<=1)return 80;
+    if(pet.targetScale>=entry.maxScale)return 100;
+    return Math.floor(80+20*((pet.targetScale-1)/(entry.maxScale-1)));
+  }
+  // v2531 uses base STR for maturity, independent of day/night and team bonuses.
+  function petGrowth(pet,catalog) {
+    const meta=catalog.pets?.[pet?.petSpecies],max=maxStrength(pet,catalog);
+    if(max===null || meta.maxScale<=1 || !finite(meta.hoursToMature) || meta.hoursToMature<=0 ||
+      !finite(pet.xp) || pet.xp<0 || pet.targetScale<=0)return null;
+    const level=Math.floor(max-30+Math.min(30,(30/meta.hoursToMature)*(pet.xp/3600)));
+    return {level,max};
+  }
+  function growthPlan(pet,catalog,target) {
+    const stats=petGrowth(pet,catalog),amount=catalog.items?.XPPotion?.xpAmount;
+    if(!stats || !Number.isInteger(target) || target<1 || target>stats.max || !Number.isSafeInteger(amount) || amount<=0)return null;
+    if(stats.level>=target)return {...stats,amount,count:0,result:stats.level};
+    const hours=catalog.pets[pet.petSpecies].hoursToMature;
+    const required=(target-stats.max+30)*hours*120;
+    let count=Math.max(1,Math.ceil((required-pet.xp)/amount));
+    if(!Number.isSafeInteger(count))return null;
+    // Check the boundary using the game's exact order of floating-point operations.
+    const levelAfter=n=>petGrowth({...pet,xp:pet.xp+n*amount},catalog)?.level ?? -1;
+    if(count>1 && levelAfter(count-1)>=target)count--;
+    let result=levelAfter(count);
+    if(result<target)result=levelAfter(++count);
+    return result<target?null:{...stats,amount,count,result};
   }
   const mutations = pet => (Array.isArray(pet?.mutations) ? pet.mutations : []).map(m => String(m).toLowerCase());
   function saleReason(pet, inventory, rules, catalog) {
@@ -451,7 +526,9 @@
   function stock(root, data, shop, id, staleMarker = '') {
     const value=root?.child?.data?.shops?.[shop];
     const item=Array.isArray(value?.inventory)?value.inventory.find(i=>itemId(i)===id):undefined;
-    const record=purchaseRecord(value,data?.shopPurchases?.[shop],staleMarker);
+    return stockFromRecord(item,id,purchaseRecord(value,data?.shopPurchases?.[shop],staleMarker));
+  }
+  function stockFromRecord(item,id,record) {
     const bought=Math.max(0,Number(record.counts[id]) || 0);
     return {item,bought,available:record.ready && item && finite(item.initialStock)?Math.max(0,item.initialStock-bought):0,epoch:record.epoch,restockId:record.restockId,ready:record.ready};
   }
@@ -486,28 +563,31 @@
   }
   // v1634: journal seed rarity -> seed coin price -> catalog order. Rare Patch
   // crops inherit their parent seed metadata; a pot always picks up the whole Patch.
-  const PATCH_PARENTS={PurpleDaisy:'Daisy',FourLeafClover:'Clover',SnowdropDouble:'Snowdrop',VariegatedCattail:'Cattail',Embercrown:'Emberbloom',Witchfire:'Foxfire'};
+  const PATCH_PARENTS={PurpleDaisy:'Daisy',FourLeafClover:'Clover',SnowdropDouble:'Snowdrop',VariegatedCattail:'Cattail',Embercrown:'Emberbloom',Witchfire:'Foxfire',ScrubFirDecorated:'ScrubFir',VelvetEnoki:'Enoki'};
   function potGroup(species,catalog) {
     const parent=catalog.plants?.[species]?.rareCropOf || PATCH_PARENTS[species];
     return parent && catalog.plants?.[parent]?.plant?.slotCapacity>0?parent:species;
   }
+  const plantOrderCache=new WeakMap();
   function journalPlants(catalog) {
+    if(plantOrderCache.has(catalog))return plantOrderCache.get(catalog);
     const ids=Object.keys(catalog.plants || {}),groups=new Map();
     const rarities=Array.isArray(catalog.enums?.rarity)?catalog.enums.rarity:['Common','Uncommon','Rare','Legendary','Mythic','Mythical','Divine','Celestial'];
-    for(const id of ids) {
-      const group=potGroup(id,catalog);if(groups.has(group))continue;
+    for(const [index,id] of ids.entries()) {
+      const group=potGroup(id,catalog);
       const entry=catalog.plants[group];if(!entry?.plant || !entry?.seed)continue;
-      const aliases=ids.filter(s=>s!==group && potGroup(s,catalog)===group);
-      groups.set(group,{id:group,entry,aliases,index:ids.indexOf(group)});
+      if(!groups.has(group))groups.set(group,{id:group,entry,aliases:[],index});
+      if(id!==group)groups.get(group).aliases.push(id);else groups.get(group).index=index;
     }
     const rarityName=value=>value==='Mythical'?'Mythic':value;
     const rank=entry=>{const index=rarities.findIndex(r=>rarityName(r)===rarityName(entry.seed.rarity));return index<0?Infinity:index;};
-    return [...groups.values()].sort((a,b)=>rank(a.entry)-rank(b.entry) ||
+    const result=[...groups.values()].sort((a,b)=>rank(a.entry)-rank(b.entry) ||
       (finite(a.entry.seed.coinPrice)?a.entry.seed.coinPrice:Infinity)-(finite(b.entry.seed.coinPrice)?b.entry.seed.coinPrice:Infinity) || a.index-b.index);
+    plantOrderCache.set(catalog,result);return result;
   }
   // Cache immutable catalog order. Inventory and garden patches do not rebuild it.
   const journalOrderCache=new WeakMap();
-  function journalOrder(catalog,type,ids) {
+  function journalOrder(catalog,type,ids,descending=false) {
     let cache=journalOrderCache.get(catalog);if(!cache){cache={};journalOrderCache.set(catalog,cache);}
     if(!cache[type]) {
       let ordered;
@@ -520,7 +600,12 @@
       }
       cache[type]=new Map(ordered.map((id,index)=>[id,index]));
     }
-    const ranks=cache[type];return [...new Set(ids)].sort((a,b)=>(ranks.get(a)??Infinity)-(ranks.get(b)??Infinity)||a.localeCompare(b));
+    const ranks=cache[type],direction=descending?-1:1;
+    return [...new Set(ids)].sort((a,b)=>{
+      const x=ranks.get(a),y=ranks.get(b);
+      if(x===undefined || y===undefined)return x===y?a.localeCompare(b):x===undefined?1:-1;
+      return (x-y)*direction;
+    });
   }
   function journalRewardTargets(journal,catalog) {
     const targets=[];
@@ -627,10 +712,15 @@
   const isPotPlant=tile=>tile?.objectType==='plant' && typeof tile.species==='string' && finite(tile.plantedAt) && Array.isArray(tile.slots);
   const potPlantStamp=tile=>isPotPlant(tile)?JSON.stringify([tile.species,tile.plantedAt]):'';
   const WEATHER_MUTATIONS=['Wet','Chilled','Frozen','Thunderstruck','Dawnlit','Ambershine','Dawncharged','Ambercharged','Thundercharged'];
+  const cleanserLists=new WeakMap();
   function cleanserMutations(catalog) {
+    if(cleanserLists.has(catalog))return cleanserLists.get(catalog);
     const order=catalog.enums?.mutationTierOrder;
-    return new Set((Array.isArray(order) && order.length?order:WEATHER_MUTATIONS)
-      .filter(id=>typeof id==='string' && id!=='Gold' && id!=='Rainbow' && catalog.mutations?.[id]?.group!=='Growth'));
+    // mutationTierOrder is a partial list (bound/charged mutations may be absent).
+    const ids=[...(Array.isArray(order)?order:[]),...Object.keys(catalog.mutations || {}),...WEATHER_MUTATIONS];
+    const list=new Set(ids.filter(id=>typeof id==='string' && id!=='Gold' && id!=='Rainbow' &&
+      ['Hydro','Lunar'].includes(cleanserGroup(id,catalog))));
+    cleanserLists.set(catalog,list);return list;
   }
   const growSlotStamp=slot=>slot && Number.isInteger(slot.slotId) && typeof slot.species==='string' && finite(slot.startTime) ?
     JSON.stringify([slot.slotId,slot.species,slot.startTime]):'';
@@ -651,8 +741,10 @@
     if(!Array.isArray(fruit?.mutations)||!Object.keys(selection).some(id=>selection[id]&&weather.has(id)))return [];
     return fruit.mutations.filter(id=>weather.has(id)&&(mode==='other'?selection[id]!==true:selection[id]===true));
   }
-  const cleanserCount=(data,toolId='CropCleanser')=>(data.inventory?.items || []).reduce((n,item)=>n+(item?.itemType==='Tool' && item.toolId===toolId?quantity(item):0),0);
-  function cleanserAvailable(data,toolId='CropCleanser') {
+  const toolCount=(data,toolId)=>(data.inventory?.items || []).reduce((n,item)=>n+(item?.itemType==='Tool' && item.toolId===toolId?quantity(item):0),0);
+  const cleanserCount=(data,toolId)=>own(CLEANSER_GROUPS,toolId)?toolCount(data,toolId):0;
+  function cleanserAvailable(data,toolId) {
+    if(!own(CLEANSER_GROUPS,toolId))throw Error('지원하지 않는 세정제입니다.');
     const name=toolId.replace('Cleanser',' Cleanser');
     const first=(data.inventory?.items || []).find(item=>item?.itemType==='Tool' && item.toolId===toolId && quantity(item)>0);
     if(!first)throw Error(`${name} 부족 · 인벤토리에 세정제가 필요합니다.`);
@@ -668,7 +760,7 @@
   function cleanserPlan(data,mutations,catalog,selected) {
     const wanted=new Set(selected),tools=[],errors=[];
     let remaining=[...mutations];
-    for(const toolId of ['HydroCleanser','LunarCleanser','CropCleanser']) {
+    for(const toolId of Object.keys(CLEANSER_GROUPS)) {
       const removed=remaining.filter(id=>CLEANSER_GROUPS[toolId].includes(cleanserGroup(id,catalog)));
       if(!removed.some(id=>wanted.has(id))||removed.some(id=>!wanted.has(id)))continue;
       try{cleanserAvailable(data,toolId);}
@@ -1161,9 +1253,10 @@
       const events={restocked:[],eggPurchases:[]};
       for (const [shop,value] of Object.entries(this.root?.child?.data?.shops || {})) {
         if (!value) continue;
-        const left = Number(value.secondsUntilRestock), marker = JSON.stringify(purchases?.[shop] || {});
+        const left = Number(value.secondsUntilRestock);
         const previous = this.shopWatch.get(shop);
         const snapshot=purchaseRecord(value,purchases?.[shop]);
+        const marker=snapshot.modern?'':JSON.stringify(purchases?.[shop] || {});
         const inventorySignature=JSON.stringify(value.inventory||[]);
         const changedInventory=previous && previous.inventorySignature!==inventorySignature;
         const resetDetected = previous && (snapshot.modern ? previous.restockId!==snapshot.restockId : ((Number.isFinite(left) && Number.isFinite(previous.left) && left > previous.left+2) || changedInventory));
@@ -1173,8 +1266,8 @@
         if(snapshot.modern)stale='';
         else if (restocked && previous.marker === marker) stale = marker;
         if (stale && stale !== marker) stale = '';
-        const record=purchaseRecord(value,purchases?.[shop],stale),counts={...record.counts},epoch=record.epoch;
-        if(snapshot.modern ? snapshot.ready && (restocked || !previous || !previous.ready || changedInventory) : restocked)events.restocked.push(shop);
+        const record=stale?purchaseRecord(value,purchases?.[shop],stale):snapshot,counts={...record.counts},epoch=record.epoch;
+        if(snapshot.ready && (restocked || !previous || !previous.ready || (snapshot.modern && changedInventory)))events.restocked.push(shop);
         if(previous && !stale)for(const item of Array.isArray(value.inventory)?value.inventory:[]) {
           if(item?.itemType!=='Egg')continue;
           const id=itemId(item),before=(previous.stale || previous.epoch!==epoch || previous.restockId!==snapshot.restockId)?0:Number(previous.counts?.[id]||0);
@@ -1221,7 +1314,8 @@
     return `게임 요청 거부: ${detail}`;
   }
   const exported = {journalOrder,inventoryCropGroups,FRUIT_MONITOR_CONDITION_DEFAULTS,fruitMonitorConditions,fruitMonitorSnapshot,fruitMetricComplete,fruitMetricState,fruitMonitorCardPlan,inspectFruit, foodAllowed,foodLocked,foodLockKey,lockedFoodAllowed,defaultRooms,roomShortcut,feedChoiceKeys,feedBulkState,setFeedChoices,cleanserFruitSelected,cleanserMutations,growSlotStamp,cleanserTargets,cleanserCount,cleanserAvailable,potGroup,journalPlants,potTilePosition,standingPlantSlot,isPotPlant,potPlantStamp,potTargets,planterCount,planterAvailable,settingsFrom,parseSettings,defaults,orderedTiles,applyPatches,mySlot,accountKey,maxStrength,saleReason,readyEgg,stock,purchaseRecord,shopViewMode,GameLink,NativeGameTeams,members,activeIds,sameIds,webhookURL,purchaseCapacity,storagePlan,hungerPercent,hungryStage,petFoodGroups,chooseFood };
-  Object.assign(exported,{inventoryPins,inventoryBagCount,acquiredOutsideBag,purchaseBudget,eggStamp,eggTaps,gainedHatchPet,decorStandingCell,decorPickupTargets,unprotectedProduce,supplementCatalog,journalRewardTargets,cleanserSelectedMutations,cleanserPlan});
+  Object.assign(exported,{inventoryPins,inventoryBagCount,acquiredOutsideBag,purchaseBudget,eggStamp,eggTaps,gainedHatchPet,decorStandingCell,decorPickupTargets,unprotectedProduce,supplementCatalog,journalRewardTargets,cleanserSelectedMutations,cleanserPlan,buyEnabled,petGrowth,growthPlan});
+  exported.shopBulkGroups=shopBulkGroups;
   if (typeof module === 'object' && module.exports) { module.exports = exported; return; }
   const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   if (page.__SNAIL_IN_CHERRY__) return;
@@ -1255,11 +1349,11 @@
   }
   function syncSkinsCatalog() {
     if(!catalog.plants)return;
-    skinsAPI()?.setCatalog?.(catalog,journalOrder(catalog,'Produce',Object.keys(catalog.plants)));
+    skinsAPI()?.setCatalog?.(catalog,journalOrder(catalog,'Produce',Object.keys(catalog.plants),true));
   }
   page.addEventListener('snail-with-skins:config-change',syncSkinsControl);
-  let panel, content, footer, icon, cropIcon, cropPanel, cropContent, cropFooter, shadow, lastPaint = 0, paintTimer=null, cropRevision=0;
-  const pendingBuy=new Set();let drainTimer=null,draining=false,readyGeneration=-1;
+  let panel, content, footer, icon, cropIcon, cropPanel, cropContent, cropFooter, shadow, paintTimer=null, cropRevision=0;
+  const pendingBuy=new Set(),checkedShopKeys=new Set(),missingPrices=new Set();let drainTimer=null,draining=false,readyGeneration=-1;
   const pendingFeed=new Map(),feedStates=new Map();let feedTimer=null,lastFeedAt=0;
   let webhookQueue = Promise.resolve();
   const log = [];
@@ -1275,13 +1369,13 @@
   const game = new GameLink(page,(message,event) => {
     if(!game.root || event?.type==='ready' || event?.gardenChanged)cropRevision++;
     if (message) report(message);
-    if(!game.root) { pendingBuy.clear();clearFeeding();readyGeneration=-1;schedulePaint();return; }
+    if(!game.root) { pendingBuy.clear();missingPrices.clear();clearFeeding();readyGeneration=-1;schedulePaint();return; }
     let data;try{data=game.data();}catch{return;}
     if(readyGeneration!==game.generation) {
       readyGeneration=game.generation;syncEggs();
-      void loadCatalog().then(observeFeed);void loadLive();scheduleBuy();schedulePaint();return;
+      void loadShopCatalog().then(observeFeed);void loadLive();scheduleBuy();schedulePaint();return;
     }
-    if(event?.restocked?.length) { scheduleBuy(event.restocked);void loadCatalog();void loadLive(); }
+    if(event?.restocked?.length) { scheduleBuy(event.restocked);void loadShopCatalog();void loadLive(); }
     if(event?.feedChanged)observeFeed();
     if(event?.uiChanged || event?.restocked?.length || event?.type?.startsWith('native-team'))schedulePaint();
     if (footer && footer.textContent!==status) footer.textContent = status;
@@ -1301,9 +1395,25 @@
     const cached=GM_getValue(CATALOG_KEY,null);
     if(cached?.data?.eggs && cached.data.pets) {catalogSource=cached.data;catalog=supplementCatalog(catalogSource);catalogAt=cached.scriptVersion===VERSION?Number(cached.at)||0:0;catalogETag=typeof cached.etag==='string'?cached.etag:'';}
   }catch{}
-  function loadCatalog() {
+  // When a game release leads the API cache, revalidate once per unseen item.
+  function loadShopCatalog() {
+    let fresh=false;
+    for(const shop of Object.values(game.root?.child?.data?.shops || {})) {
+      if(!Array.isArray(shop?.inventory))continue;
+      for(const item of shop.inventory) {
+        const id=itemId(item);
+        if(!id)continue;
+        const key=choiceKey(item);
+        if(!checkedShopKeys.has(key) && !Object.keys(meta(item.itemType,id)).length) {
+          checkedShopKeys.add(key);fresh=true;
+        }
+      }
+    }
+    return loadCatalog(fresh);
+  }
+  function loadCatalog(force=false) {
     if(catalogPromise)return catalogPromise;
-    if(Date.now()-catalogAt<300000 || Date.now()<catalogRetryAt)return Promise.resolve();
+    if((!force && Date.now()-catalogAt<300000) || Date.now()<catalogRetryAt)return Promise.resolve();
     catalogPromise=fetchCatalog().finally(()=>catalogPromise=null);return catalogPromise;
   }
   async function fetchCatalog() {
@@ -1314,6 +1424,17 @@
       const data = JSON.parse(response.responseText);
       if (['plants','items','decor','eggs','pets'].some(key=>!data?.[key] || typeof data[key]!=='object' || Array.isArray(data[key]))) throw Error('품목 API 일부 누락 · 기존 캐시 유지');
       catalogSource=data;catalog = supplementCatalog(data); catalogAt = Date.now();catalogRetryAt=0;
+      if(settings.autoBuy && missingPrices.size) {
+        // Only reconsider listings skipped before any command was sent.
+        for(const {shop,item,id,available} of shopRows()) {
+          const key=choiceKey(item);
+          if(!missingPrices.has(key))continue;
+          const entry=meta(item.itemType,id);
+          if(!finite(entry.coinPrice) && !finite(entry.dustPrice))continue;
+          missingPrices.delete(key);
+          if(available && buyEnabled(settings,item.itemType,id))scheduleBuy([shop]);
+        }
+      }
       catalogETag=String(response.responseHeaders||'').match(/^etag:\s*(.+)$/im)?.[1]?.trim()||'';
       GM_setValue(CATALOG_KEY,{at:catalogAt,etag:catalogETag,scriptVersion:VERSION,data:catalogSource});syncEggs();syncSkinsCatalog();observeFeed();schedulePaint();
     } catch (error) { catalogRetryAt=Date.now()+60000;report(error.message); }
@@ -1337,9 +1458,9 @@
   }
   function setAutoBuy(value) {
     const was=settings.autoBuy;settings.autoBuy=value;
-    if(!value)pendingBuy.clear();
+    if(!value){pendingBuy.clear();missingPrices.clear();}
     report(`상점 구매 ${value?'On · 접속·재입고 때 확인':'Off'}`);
-    if(value&&!was) {void loadCatalog();void loadLive();scheduleBuy();}
+    if(value&&!was) {void loadShopCatalog();void loadLive();scheduleBuy();}
   }
   function scheduleBuy(shops=['*']) {
     if(!settings.autoBuy)return;
@@ -1402,7 +1523,13 @@
       }else if(pendingBuy.size) {
         const shops=new Set(pendingBuy);pendingBuy.clear();
         const generation=game.generation;
-        if(settings.autoBuy) {await loadCatalog();if(settings.autoBuy && generation===game.generation)await run('buy',job=>buy(job,shops));}
+        if(settings.autoBuy) {
+          await loadCatalog();
+          if(settings.autoBuy && generation===game.generation) {
+            if(running)scheduleBuy(shops);
+            else await run('buy',job=>buy(job,shops));
+          }
+        }
       }
     }finally{draining=false;wakeAutomation();}
   }
@@ -1451,7 +1578,7 @@
     const all = new Set(Object.keys(catalog.eggs || {}));
     try { for (const i of game.data().inventory.items) if (i?.itemType === 'Egg') all.add(i.eggId); } catch {}
     let changed = false;
-    for (const id of journalOrder(catalog,'Egg',[...all])) if (id && !settings.eggs.order.includes(id)) { settings.eggs.order.push(id); changed = true; }
+    for (const id of journalOrder(catalog,'Egg',all,true)) if (id && !settings.eggs.order.includes(id)) { settings.eggs.order.push(id); changed = true; }
     if (changed) save();
   }
   const countEgg = (data,id) => data.inventory.items.reduce((n,i) => n+(i?.itemType === 'Egg' && i.eggId === id ? quantity(i) : 0),0);
@@ -1480,6 +1607,48 @@
     if(running.kind==='buy')setAutoBuy(false);
     save();
     report('현재 요청 확인 후 중지합니다.');
+  }
+  function xpSupply(data) {
+    const inv=data.inventory,first=inv.items.find(i=>i?.itemType==='Tool' && i.toolId==='XPPotion');
+    const count=toolCount(data,'XPPotion');
+    const reason=!first || !count?'인벤토리에 XP Potion이 없습니다.':
+      !Array.isArray(inv.favoritedItemIds)?'XP Potion 잠금 정보 확인 대기':
+      foodLocked(inv,first)?'XP Potion이 잠겨 있습니다.':'';
+    return {count,reason};
+  }
+  function growPet(pet,target,preview) {
+    const {id,petSpecies,targetScale}=pet;
+    const current=data=>{
+      const found=data.petSlots?.find(p=>p?.id===id);
+      if(!found || found.petSpecies!==petSpecies || found.targetScale!==targetScale)throw Error('사용 중인 펫이 바뀌어 중지했습니다.');
+      return found;
+    };
+    void run('growth',async job=>{
+      let used=0;
+      try {
+        await loadCatalog();
+        while(true) {
+          checkJob(job);
+          const data=game.data(),active=current(data),plan=growthPlan(active,catalog,target);
+          if(!plan || plan.amount!==preview.amount || plan.max!==preview.max || used+plan.count>preview.count)
+            throw Error('성장 정보가 변경되었습니다. 목표를 다시 확인하세요.');
+          if(plan.level>=target) {
+            growthTargets.delete(id);
+            report(`펫 성장 완료 · STR ${plan.level} · XP Potion ${used}개 사용`);return;
+          }
+          const {count,reason}=xpSupply(data);
+          if(reason)throw Error(reason);
+          const xp=active.xp;
+          report(`${title('Pet',petSpecies)} 성장 중 · STR ${plan.level} → ${target} · ${used}개 사용`);
+          await game.command('XPPotion',{petItemId:id},next=>{
+            const after=current(next);
+            return finite(after.xp) && after.xp>=xp+plan.amount && toolCount(next,'XPPotion')<count;
+          },12000,{stateConfirms:true});
+          used++;
+          if(plan.count>1)await sleep(250);
+        }
+      }catch(error){throw Error(`펫 성장 · ${used}개 사용 확인 · ${error.message}`);}
+    });
   }
   async function feedPet(job,entry) {
     const state=feedStates.get(entry.id);if(state)state.complete=true;
@@ -1554,10 +1723,10 @@
   }
   async function buy(job,shops=new Set(['*'])) {
     let attempted = false, capped = false;
-    const rows = shopRows().filter(row => (shops.has('*')||shops.has(row.shop)) && settings.buy[choiceKey(row.item)] && row.available > 0);
+    const rows = shopRows().filter(row => (shops.has('*')||shops.has(row.shop)) && buyEnabled(settings,row.item.itemType,row.id) && row.available > 0);
     for (const row of rows) {
       checkJob(job);
-      if (!settings.buy[choiceKey(row.item)]) continue;
+      if (!buyEnabled(settings,row.item.itemType,row.id)) continue;
       const capacity=purchaseCapacity(game.data(),row.item,meta(row.item.itemType,row.id));
       if (!capacity.remaining) {
         capped=true;
@@ -1577,14 +1746,18 @@
       try {
         do {
           checkJob(job);
-          if (!settings.buy[choiceKey(item)]) break;
+          if (!buyEnabled(settings,type,id)) break;
           const data = game.data(), before = game.stock(shop,id);
           const capacity=purchaseCapacity(data,before.item || item,meta(type,id));
           if (!capacity.remaining) { reason=`소지 한도 ${capacity.held}/${capacity.limit} · 추가 구매 건너뜀`; break; }
           if (!before.available) { reason='재고 부족'; break; }
           if (before.cycle !== initial.cycle) { reason='재입고 감지 · 다음 검사에서 계속'; break; }
           const budget=purchaseBudget(data,before.item || item,meta(type,id)),affordable=budget.affordable;
-          if(!budget.known && affordable!==Infinity){reason=`${budget.currency} 정보 동기화 대기`;break;}
+          if(!budget.known && affordable!==Infinity){
+            if(budget.currency==='구매 가격')missingPrices.add(choiceKey(item));
+            reason=`${budget.currency} 정보 동기화 대기`;break;
+          }
+          missingPrices.delete(choiceKey(item));
           const amount=Math.max(0,Math.floor(Math.min(before.available,capacity.remaining,affordable)));
           if (!amount) { reason=`${budget.currency} 잔액 부족`; break; }
           const joinsRing=type==='Tool' && meta(type,id).joinsToolRingOnAcquire===true && inventoryPins(data.inventory).length<5 &&
@@ -1617,7 +1790,7 @@
       }
       checkJob(job);
     }
-    if (!attempted && !capped) report(shopRows().some(r=>settings.buy[choiceKey(r.item)] && !r.ready)?'상점 구매 대기 · 최신 입고 정보 동기화 중':'상점 구매 대기 · 선택 품목 재고 없음');
+    if (!attempted && !capped) report(shopRows().some(r=>buyEnabled(settings,r.item.itemType,r.id) && !r.ready)?'상점 구매 대기 · 최신 입고 정보 동기화 중':'상점 구매 대기 · 선택 품목 재고 없음');
   }
   async function plant(job) {
     syncEggs(); let done=0;
@@ -2169,10 +2342,16 @@
   }
   function shopRows() {
     let data; try { data=game.data(); } catch { return []; }
-    return Object.entries(game.root.child.data.shops || {}).flatMap(([shop,value]) =>
-      (Array.isArray(value?.inventory)?value.inventory:[]).filter(i => FIELDS[i?.itemType] && itemId(i)).map(item => {
-        const id=itemId(item); return { shop,id,item,...game.stock(shop,id) };
-      }));
+    const rows=[];
+    for(const [shop,value] of Object.entries(game.root.child.data.shops || {})) {
+      if(!Array.isArray(value?.inventory))continue;
+      const watch=game.shopWatch.get(shop),record=purchaseRecord(value,data.shopPurchases?.[shop],watch?.stale);
+      for(const item of value.inventory) {
+        const id=itemId(item);
+        if(id)rows.push({shop,id,...stockFromRecord(item,id,record),cycle:watch?.cycle || 0});
+      }
+    }
+    return rows;
   }
   // All external strings are assigned as text, never interpreted as HTML/code.
   function el(tag,props={},...children) {
@@ -2209,10 +2388,35 @@
     dragEgg=''; shadow?.activeElement?.blur(); view=next; refresh(true);
     if(next==='settings')void refreshNativeTeams();
   }
+  // Garden, hunger and currency patches need not rebuild unrelated control lists.
+  let lastViewState=null;
+  function unchangedView(force) {
+    if(!['buy','growth','cleanse'].includes(view)){lastViewState=null;return false;}
+    let state;
+    try {
+      const data=game.data();
+      if(view==='growth'){
+        state=[!!running,xpSupply(data),data.petSlots?.slice(0,3).map(p=>p && [p.id,p.petSpecies,p.name,p.targetScale,p.xp])];
+      }else if(view==='buy'){
+        const inv=data.inventory;
+        const stacks=items=>(items || []).map(i=>[i.itemType,itemId(i)||i.species||i.toolId||i.decorId,quantity(i)]);
+        state=[settings.autoBuy,settings.autoStore,liveAt,stacks(inv.items),inv.toolRing,
+          (inv.storages || []).map(s=>[s.decorId||s.id,stacks(storageItems(s))]),
+          shopRows().map(r=>[r.shop,r.item.itemType,r.id,r.available,r.item.coinPrice,r.item.dustPrice,r.item.rarity])];
+      }else state=!!running;
+    }catch{state=null;}
+    const key=JSON.stringify(state);
+    if(!force && lastViewState?.view===view && lastViewState.catalog===catalog &&
+      lastViewState.generation===game.generation && lastViewState.key===key)return true;
+    lastViewState={view,catalog,generation:game.generation,key};
+    return false;
+  }
   function refresh(force = false) {
     if (!content) return;
     if(cropPanel && !cropPanel.hidden){renderCropManager();placeWindow(cropPanel,cropPanelPosition);}
-    syncSkinsControl();placeCropIcon();
+    placeCropIcon();
+    if(panel.hidden)return;
+    syncSkinsControl();
     shadow.querySelector('.connection').textContent=game.root?'● 연결됨':'○ 연결 대기';
     shadow.querySelector('.stop').hidden=!running;
     placePanel();
@@ -2220,10 +2424,11 @@
     // has focus. Update these controls in place without discarding the user's edit.
     if(view==='settings')syncTeamControls();
     // Background work must not replace an input while the user is editing it.
-    if (!force && (dragEgg || (content.contains(shadow.activeElement) && ['INPUT','SELECT'].includes(shadow.activeElement?.tagName)))) return;
-    lastPaint=Date.now(); content.replaceChildren();
+    if (!force && (dragEgg || (content.contains(shadow.activeElement) && shadow.activeElement?.matches('input:not([type=checkbox]),select')))) return;
+    if(unchangedView(force))return;
+    content.replaceChildren();
     panel.classList.toggle('home',view==='home');
-    const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',settings:'설정' };
+    const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',growth:'펫 성장',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',settings:'설정' };
     shadow.querySelector('.page-name').textContent=names[view];
     const back=shadow.querySelector('.back'); back.hidden=view==='home';
     if (view==='home') {
@@ -2233,6 +2438,7 @@
         if(key==='hatch')control.disabled=!!running;
         content.append(el('div',{ class:'menu-row' },button(`${glyph}  ${name}`,()=>go(key),'menu-link'),control));
       }
+      if(homePage===0)content.append(el('div',{class:'menu-row'},button('🧪 펫 성장',()=>go('growth'),'menu-link'),button('열기',()=>go('growth'),'pill')));
       if(homePage===1)content.append(
         el('div',{class:'menu-row'},button('🏡 작물 관리',()=>openCropManager(),'menu-link'),switchFor(settings.cropManager.iconVisible,v=>{settings.cropManager.iconVisible=v;placeCropIcon();},'작물 관리 아이콘 표시')),
         el('div',{class:'menu-row'},button('🫧 변이 지우기',()=>go('cleanse'),'menu-link'),button('지우기',()=>cleanseStanding('selected'),'pill')),
@@ -2258,6 +2464,7 @@
       if (view==='hatch') renderHatch();
       if (view==='sell') renderSell();
       if (view==='feed') renderFeed();
+      if (view==='growth') renderGrowth();
       if (view==='locks') renderInventoryLocks();
       if (view==='preserve') renderPreservation();
       if (view==='decor') renderDecorPickup();
@@ -2272,8 +2479,7 @@
   function shopBadges(type,id) {
     const item=meta(type,id);
     if(type!=='Seed' && (type!=='Tool'||!item.grantedMutation&&!CLEANSER_GROUPS[id]))return [];
-    const shops=item.eligibleShops;
-    const source=Array.isArray(shops)&&shops.length?shops:catalog.plants?.[catalog.plants?.[id]?.rareCropOf]?.seed?.eligibleShops || [];
+    const source=shopSources(catalog,type,id,item);
     return [...new Set(source.filter(v=>typeof v==='string'))].map(shop=>{
       const [name,color]=SHOP_BADGES[shop] || [shop+' Shop','#b4bdb8'];
       const node=el('span',{class:'seed-badge',text:name});node.style.setProperty('--badge',color);return node;
@@ -2469,12 +2675,12 @@
       el('small',{text:'Frozen만 켜면 Frozen을 지우고 같은 열매의 Dawnlit은 남깁니다. 제외 버튼은 켜 둔 변이를 남기고 나머지 날씨 변이를 지웁니다. Gold와 Rainbow에는 영향이 없습니다.'}));
     const actions=el('div',{class:'pot-actions'},button('선택한 변이 지우기',()=>cleanseStanding('selected'),'primary'),button('선택 제외한 변이 지우기',()=>cleanseStanding('other')));
     for(const control of actions.querySelectorAll('button'))control.disabled=!!running;
-    content.append(actions,el('small',{text:'Hydro Cleanser → Lunar Cleanser → Crop Cleanser 순서로 사용합니다. 세정제는 기상·달 그룹 단위로 작동합니다. 남길 변이까지 제거되는 경우 해당 도구를 사용하지 않으며, 같은 그룹의 변이를 구분할 수 없으면 그 열매는 건너뜁니다. 잠긴 세정제와 보존된 열매는 제외합니다.'}));
-    for(const id of cleanserMutations(catalog)) {
+    content.append(actions,el('small',{text:'기상 변이는 Hydro Cleanser, 달 변이는 Lunar Cleanser만 사용합니다. Crop Cleanser는 사용하지 않습니다. 같은 그룹에 남길 변이가 있거나 보존된 열매는 건너뜁니다. 전용 세정제가 부족하거나 잠겨 있으면 중지합니다.'}));
+    for(const id of [...cleanserMutations(catalog)].reverse()) {
       const name=catalog.mutations?.[id]?.name || id;
       const toggle=switchFor(!!settings.cleanse.selected[id],on=>settings.cleanse.selected[id]=on,`${name} 변이 선택`);
       toggle.querySelector('input').disabled=!!running;
-      content.append(row(name,toggle));
+      content.append(row(name,toggle,cleanserGroup(id,catalog)==='Hydro'?'Hydro Cleanser':'Lunar Cleanser'));
     }
   }
   function renderDecorPickup() {
@@ -2514,21 +2720,67 @@
     for(const control of actions.querySelectorAll('button'))control.disabled=!!running;
     content.append(actions,el('small',{text:`인벤토리 화분 ${data?planterCount(data):'—'}개 · 작물 1칸당 화분 1개 사용`}),
       el('small',{text:'Patch는 일반·희귀 작물이 섞여 있어도 통째로 담습니다. Clover(네잎클로버 포함)·Foxfire(Witchfire 포함)처럼 묶어서 선택합니다.'}));
-    const groups=journalPlants(catalog);
+    const groups=journalPlants(catalog).slice().reverse(),counts=new Map();
+    for(const tile of Object.values(data?.garden?.tileObjects || {}))if(isPotPlant(tile)){
+      const group=potGroup(tile.species,catalog);
+      counts.set(group,(counts.get(group)||0)+1);
+    }
     if(!groups.length)content.append(el('p',{text:'저널 작물 목록을 불러오는 중입니다.'}));
     for(const {id,entry,aliases} of groups) {
-      const count=Object.values(data?.garden?.tileObjects || {}).filter(tile=>isPotPlant(tile) && potGroup(tile.species,catalog)===id).length;
+      const count=counts.get(id)||0;
       const label=el('label',{class:'row pot-crop'}),input=el('input',{type:'checkbox',ariaLabel:`${entry.name || id} 담기 선택`,checked:[id,...aliases].some(s=>settings.pots.selected[s]),onchange:e=>{for(const alias of aliases)delete settings.pots.selected[alias];settings.pots.selected[id]=e.target.checked;save();}});
       input.disabled=!!running;
       const extra=aliases.length?` · ${aliases.map(s=>catalog.plants[s].name || s).join(', ')} 포함`:'';
       label.append(input,itemLabel('Produce',id,`내 밭 ${count}칸${entry.plant.slotCapacity>0?' · Patch 전체':''}${extra}`));content.append(label);
     }
   }
+  function shopBulkControls(type,group,summaryCount) {
+    const section=SHOP_CATEGORIES[type],{all,grades,shops}=shopBulkGroups(catalog,group);
+    const inputs=new Map(),controls=[];
+    const root=el('div',{class:'shop-bulk'});
+    function sync() {
+      let selected=0;
+      for(const input of inputs.values())if(input.checked)selected++;
+      summaryCount.textContent=`선택 ${selected} / ${group.length}`;
+      for(const {control,ids,label} of controls) {
+        const count=ids.reduce((n,id)=>n+Number(inputs.get(id).checked),0);
+        const full=count>0 && count===ids.length;
+        control.setAttribute('aria-pressed',full?'true':count?'mixed':'false');
+        control.title=ids.length?`${section} · ${label} ${count}/${ids.length} · 모두 ${full?'끄기':'켜기'}`:`${section} · ${label} 상품 없음`;
+      }
+    }
+    function choice(label,ids) {
+      const control=button(label,()=>{
+        const on=!ids.every(id=>inputs.get(id).checked);
+        for(const id of ids) {
+          settings.buy[`${type}:${id}`]=on;
+          inputs.get(id).checked=on;
+        }
+        save();sync();
+      },'shop-choice');
+      control.disabled=!ids.length;control.dataset.group=label;
+      control.setAttribute('aria-label',`${section} ${label}`);
+      controls.push({control,ids,label});return control;
+    }
+    const heading=el('div',{class:'shop-bulk-title'},el('strong',{text:section+' 일괄 선택'}),choice('전체',all));
+    root.append(heading);
+    for(const [name,buckets] of [['등급 · 일반 상점',grades],['상점',shops]]) {
+      if(!buckets.length && !buckets.size)continue;
+      const grid=el('div',{class:'shop-choices'});
+      for(const [label,ids] of buckets)grid.append(choice(label,ids));
+      root.append(el('small',{text:name}),grid);
+    }
+    if(all.length<group.length)root.append(el('small',{text:'가격 미확인·크레딧 전용 품목은 일괄 선택에서 제외됩니다.'}));
+    return {root,inputs,sync};
+  }
   function renderBuy() {
-    content.append(row('입고 시 구매',switchFor(settings.autoBuy,setAutoBuy,'입고 시 구매'),'접속·On·재입고 때 확인 · 품목 사이 1~3초'),
+    content.append(row('입고 시 구매',switchFor(settings.autoBuy,setAutoBuy,'입고 시 구매'),'신규 품목은 기본 On · 품목 사이 1~3초'),
       row('보관함 자동 이동',switchFor(settings.autoStore,v=>settings.autoStore=v,'보관함 자동 이동'),'이 스크립트로 구매한 수량만 이동합니다.'));
     const rows=shopRows(),entries=new Map(),availability=new Map(),inventoryCounts=new Map(),storedCounts=new Map();
-    for(const r of rows){const key=choiceKey(r.item);availability.set(key,(availability.get(key)||0)+r.available);}
+    for(const r of rows){
+      const key=choiceKey(r.item);
+      availability.set(key,(availability.get(key)||0)+r.available);
+    }
     let inventory;try{inventory=game.data().inventory;}catch{}
     const addCounts=(items,map)=>{for(const item of items || [])if(FIELDS[item?.itemType]){const key=choiceKey(item);map.set(key,(map.get(key)||0)+quantity(item));}};
     addCounts(inventory?.items,inventoryCounts);
@@ -2540,41 +2792,55 @@
     for (const [type,source] of [['Seed',catalog.plants],['Egg',catalog.eggs],['Tool',catalog.items],['Decor',catalog.decor]]) {
       for (const id of Object.keys(source || {})) {
         const entry=meta(type,id);
+        if (entry.eligibleShops?.length===0 && entry.coinPrice===0 && !entry.dustPrice)continue;
         if (finite(entry.coinPrice) || finite(entry.dustPrice)) entries.set(`${type}:${id}`,{type,id});
       }
     }
-    for (const r of rows) entries.set(choiceKey(r.item),{type:r.item.itemType,id:r.id});
+    for (const r of rows) entries.set(choiceKey(r.item),{type:r.item.itemType,id:r.id,live:r});
     for (const key of Object.keys(settings.buy)) {
-      const [type,id]=key.split(':'); if (FIELDS[type] && id) entries.set(key,{type,id});
+      const [type,id]=key.split(':'); if (own(FIELDS,type) && id && !entries.has(key)) entries.set(key,{type,id});
     }
-    for (const type of ['Seed','Egg','Tool','Decor']) {
+    for (const [type,section] of Object.entries(SHOP_CATEGORIES)) {
       const byId=new Map([...entries.values()].filter(e=>e.type===type).map(e=>[e.id,e]));
-      const group=journalOrder(catalog,type,[...byId.keys()]).map(id=>byId.get(id));
+      const group=journalOrder(catalog,type,byId.keys(),true).map(id=>({...byId.get(id),entry:meta(type,id)}));
       if (!group.length) continue;
-      const selected=group.filter(({id})=>settings.buy[`${type}:${id}`]).length;
       const category=el('details',{ class:'shop-category',open:!settings.collapsedShops.includes(type) });
       category.dataset.category=type;
-      category.append(el('summary',{},el('span',{text:({Seed:'씨앗',Egg:'알',Tool:'도구',Decor:'장식'})[type]}),el('small',{text:`선택 ${selected} / ${group.length}`})));
+      const selected=group.filter(({id})=>buyEnabled(settings,type,id)).length;
+      const summaryCount=el('small',{text:`선택 ${selected} / ${group.length}`});
+      category.append(el('summary',{},el('span',{text:section}),summaryCount));
       category.addEventListener('toggle',()=>{
         // Ignore delayed toggle events from nodes replaced during a page change.
         if(!category.isConnected)return;
+        if(category.open && category.childElementCount===1)fillCategory();
+        if(settings.collapsedShops.includes(type)===(!category.open))return;
         settings.collapsedShops=settings.collapsedShops.filter(value=>value!==type);
         if(!category.open)settings.collapsedShops.push(type);
         save();placePanel();
       });
-      const categoryBody=el('div',{class:'category-body'});category.append(categoryBody);
-      const shopKey=({Seed:'seed',Egg:'egg',Tool:'tool',Decor:'decor'})[type];
-      const nextAt=Date.parse(liveInfo[shopKey]?.nextRestockAt);
-      if(Number.isFinite(nextAt))categoryBody.append(el('small',{text:`다음 갱신 ${new Date(nextAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})}${nextAt<Date.now()?' · 서버 갱신 확인 대기':''}`}));
-      for (const {id} of group) {
-        const key=`${type}:${id}`,available=availability.get(key)||0;
-        const outside=inventory?acquiredOutsideBag({inventory},{itemType:type,[FIELDS[type]]:id},meta(type,id)):0;
-        const held=inventory?(inventoryCounts.get(key)||0)+(storedCounts.get(key)||0)+outside:'—';
-        const breakdown=inventory?`인벤토리 ${inventoryCounts.get(key)||0} · 보관함 ${storedCounts.get(key)||0}${outside?` · ${type==='Tool'?'도구 고리':'설치됨'} ${outside}`:''}`:'';
-        const label=itemLabel(type,id,`재고 ${available} · 보유 ${held}`);label.title=breakdown;
-        categoryBody.append(el('div',{ class:'row' },label,switchFor(!!settings.buy[key],v=>settings.buy[key]=v,`${title(type,id)} 구매`)));
-      }
+      if(category.open)fillCategory();
       content.append(category);
+      function fillCategory() {
+        const bulk=shopBulkControls(type,group,summaryCount);
+        const categoryBody=el('div',{class:'category-body'},bulk.root);category.append(categoryBody);
+        const shopKey=({Seed:'seed',Egg:'egg',Tool:'tool',Decor:'decor'})[type];
+        const nextAt=Date.parse(liveInfo[shopKey]?.nextRestockAt);
+        if(Number.isFinite(nextAt))categoryBody.append(el('small',{text:`다음 갱신 ${new Date(nextAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})}${nextAt<Date.now()?' · 서버 갱신 확인 대기':''}`}));
+        for (const {id,entry} of group) {
+          const key=`${type}:${id}`,available=availability.get(key)||0;
+          const checkOutside=type==='Decor' && entry.isOneTimePurchase || type==='Tool' && (entry.joinsToolRingOnAcquire || id==='Camera' || id==='Shovel');
+          const outside=inventory && checkOutside?acquiredOutsideBag({inventory},{itemType:type,[FIELDS[type]]:id},entry):0;
+          const held=inventory?(inventoryCounts.get(key)||0)+(storedCounts.get(key)||0)+outside:'—';
+          const breakdown=inventory?`인벤토리 ${inventoryCounts.get(key)||0} · 보관함 ${storedCounts.get(key)||0}${outside?` · ${type==='Tool'?'도구 고리':'설치됨'} ${outside}`:''}`:'';
+          const label=itemLabel(type,id,`재고 ${available} · 보유 ${held}`);label.title=breakdown;
+          const toggle=switchFor(buyEnabled(settings,type,id),v=>{
+            settings.buy[key]=v;bulk.sync();
+          },`${title(type,id)} 구매`);
+          bulk.inputs.set(id,toggle.querySelector('input'));
+          categoryBody.append(el('div',{class:'row'},label,toggle));
+        }
+        bulk.sync();
+      }
     }
     if (!entries.size) content.append(el('p',{text:'품목 목록을 불러오는 중입니다.'}));
     content.append(el('h3',{text:'구매 결과 알림'}),row('Discord 웹후크',switchFor(settings.webhook.enabled,v=>settings.webhook.enabled=v,'구매 결과 웹후크')),
@@ -2606,7 +2872,7 @@
     const all=button('모두 부화',hatchAll,'primary');all.disabled=!!running;
     content.append(el('p',{text:'한 번 누르면 현재 부화 가능한 알을 끝까지 부화합니다. 인벤토리가 가득 차거나 중지를 누르면 멈춥니다.'}),all);
     let tiles={};try{tiles=garden(game.data());}catch{}
-    const ids=journalOrder(catalog,'Egg',[...new Set([...Object.keys(catalog.eggs||{}),...Object.values(tiles).filter(t=>t?.eggId).map(t=>t.eggId)])]);
+    const ids=journalOrder(catalog,'Egg',[...Object.keys(catalog.eggs||{}),...Object.values(tiles).filter(t=>t?.eggId).map(t=>t.eggId)],true);
     for (const id of ids) {
       const eggs=Object.values(tiles).filter(t=>t?.eggId===id),ready=eggs.filter(t=>readyEgg(t,game.serverNow()??Date.now())).length;
       const b=button('부화',()=>void hatch(id),'pill');b.disabled=ready===0||!!running;
@@ -2624,6 +2890,41 @@
     const eligible=pets.filter(p=>!saleReason(p,inventory,settings.protect,catalog));
     content.append(el('div',{class:'summary',text:`인벤토리 ${pets.length}마리 · 판매 대상 ${eligible.length}마리`}),button('펫 판매',()=>void sell(),'primary'),el('small',{text:'판매 대상에 Rainbow가 있으면 실행 전에 한 번 확인합니다.'}));
   }
+  const growthTargets=new Map();
+  function renderGrowth() {
+    let data;
+    try{data=game.data();}catch(error){content.append(el('p',{text:error.message}));return;}
+    const {count,reason}=xpSupply(data),amount=catalog.items?.XPPotion?.xpAmount;
+    content.append(el('div',{class:'row'},itemLabel('Tool','XPPotion',finite(amount)?`1개당 ${amount.toLocaleString('ko-KR')} XP`:'경험치 정보 확인 대기'),el('strong',{text:`보유 ${count}개`})),
+      el('small',{text:'사용 중인 펫의 기본 STR을 선택하세요. 한 병으로 목표를 넘을 수 있습니다. 잠긴 포션과 보관함은 사용하지 않습니다.'}));
+    if(reason)content.append(el('p',{text:reason}));
+    const slots=Array.isArray(data.petSlots)?data.petSlots.slice(0,3):[];
+    if(!slots.some(Boolean))content.append(el('p',{text:'현재 사용 중인 펫이 없습니다.'}));
+    slots.forEach((pet,index)=>{
+      if(!pet)return;
+      const stats=petGrowth(pet,catalog),name=`${index+1}번 · ${pet.name || title('Pet',pet.petSpecies)}`;
+      if(!stats || !pet.id || !finite(amount) || amount<=0){content.append(row(name,'성장 정보 확인 대기'));return;}
+      const {level,max}=stats;
+      const info=itemLabel('Pet',pet.petSpecies,`${name} · STR ${level} / ${max}`);
+      if(level>=max){content.append(el('div',{class:'row'},info,el('strong',{text:'성장 완료'})));return;}
+      const target=growthTargets.get(pet.id),options=[['','목표 STR']];
+      for(let n=max;n>level;n--)options.push([String(n),String(n)+(n===max?' (최대)':'')]);
+      const picker=select(target>level?String(target):'',options,value=>{
+        if(value)growthTargets.set(pet.id,Number(value));else growthTargets.delete(pet.id);
+        refresh(true);
+      },name+' 목표 STR');
+      picker.options[0].hidden=true;
+      picker.disabled=!!running;
+      const plan=growthPlan(pet,catalog,target);
+      // PartialState patches can mutate the displayed slot in place before a click.
+      const displayed={id:pet.id,petSpecies:pet.petSpecies,targetScale:pet.targetScale};
+      const action=button('성장',()=>growPet(displayed,target,plan),'primary');
+      action.disabled=!!running || !!reason || !plan?.count;
+      const note=plan?.count?`예상 ${plan.count}개 → STR ${plan.result}${plan.count>count?' · 보유량까지만 사용':''}`:'';
+      content.append(el('div',{class:'row'},info,picker,action));
+      if(note)content.append(el('small',{text:note}));
+    });
+  }
   function renderFeed() {
     content.append(row('펫 먹이',switchFor(settings.autoFeed,setAutoFeed,'펫 먹이 자동 지급'),'사용 중인 펫 · 배고픔 5% 미만'),
       row('잠긴 포션 사용',switchFor(settings.feed.allowLockedPotions,v=>{settings.feed.allowLockedPotions=v;observeFeed();},'잠긴 포션 사용'),'Off이면 잠긴 Hunger Potion은 사용하지 않습니다.'),
@@ -2640,7 +2941,8 @@
       control.dataset.feedBulk=type;control.disabled=state==='empty';bulk.append(control);
     }
     content.append(bulk,el('small',{text:'버튼은 모든 펫의 먹이 선택을 변경합니다. 개별 적용에서 누르면 모두 켜집니다. 잠긴 먹이를 쓸지는 위의 포션·작물 설정을 각각 따릅니다.'}));
-    const groups=petFoodGroups(catalog);
+    const byEgg=new Map(petFoodGroups(catalog).map(group=>[group.id,group]));
+    const groups=journalOrder(catalog,'Egg',byEgg.keys(),true).map(id=>byEgg.get(id));
     if(!groups.length)content.append(el('p',{text:'동물과 먹이 정보를 불러오는 중입니다.'}));
     function folded(key,id,label,className) {
       const details=el('details',{class:className,open:settings.feed[key].includes(id)});
@@ -2658,7 +2960,7 @@
       for(const {species,probability} of group.pets) {
         const animal=folded('openPets',`${group.id}:${species}`,itemLabel('Pet',species,probability===null?'알 정보 없음':`등장 확률 ${Number(probability.toFixed(2))}%`),'feed-pet');
         animal.dataset.species=species;
-        const diet=journalOrder(catalog,'Produce',[...new Set(catalog.pets?.[species]?.diet || [])]);
+        const diet=journalOrder(catalog,'Produce',catalog.pets?.[species]?.diet || [],true);
         for(const [type,id] of [...diet.map(id=>['Produce',id]),['Tool','ReplenishPotion']]) {
           const key=foodKey(species,type,id);
           const toggle=switchFor(foodAllowed(settings,species,type,id),v=>{
@@ -2819,8 +3121,8 @@
   function importSettings(text) {
     if(running)throw Error('진행 중인 작업이 끝난 뒤 설정을 불러오세요.');
     const next=parseSettings(text),wasBuy=settings.autoBuy;settings=next;clearFeeding();save();syncEggs();placeIcon();placeCropIcon();content.replaceChildren();cropContent.replaceChildren();refresh(true);report('모든 설정을 불러왔습니다.');
-    if(!settings.autoBuy)pendingBuy.clear();
-    if(settings.autoBuy&&!wasBuy){void loadCatalog();void loadLive();scheduleBuy();}
+    if(!settings.autoBuy){pendingBuy.clear();missingPrices.clear();}
+    if(settings.autoBuy&&!wasBuy){void loadShopCatalog();void loadLive();scheduleBuy();}
     if(settings.autoFeed)void loadCatalog().then(observeFeed);
   }
   function askRainbow(pets) {
@@ -2894,6 +3196,17 @@
       .menu-pages{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #ffffff16;margin-top:8px;padding-top:8px}.menu-pages button{padding:3px 13px}.menu-pages span{font-size:11px;color:#a7b7ad}.menu-pages button:disabled{opacity:.35;cursor:default}
       .pot-actions{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.pot-actions button{flex:1;padding:6px 4px;white-space:nowrap}.pot-crop input{accent-color:#6caf84;flex:none;margin:0 3px}
       .feed-bulk{display:flex;flex-direction:column;gap:5px;margin:7px 0}.feed-bulk button{text-align:left}.room-fields{display:flex;flex-direction:column;gap:4px;width:175px;max-width:65%}.room-fields input{width:100%}
+      .shop-bulk{padding:7px 0 9px;border-bottom:1px solid #ffffff24}
+      .shop-bulk-title{display:flex;align-items:center;justify-content:space-between;color:#cfdbd3;font-size:11px}
+      .shop-bulk-title button{min-width:75px}.shop-bulk>small{margin:5px 0 3px}
+      .shop-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+      .shop-choice{display:flex;align-items:center;justify-content:center;gap:4px;min-width:0;padding:4px 1px;line-height:15px;font-size:11px;border-radius:4px;color:#c6d0cb}
+      .shop-choice:before{content:'';box-sizing:border-box;flex:none;width:12px;height:12px;border:1px solid #a4aea9;border-radius:3px}
+      .shop-choice[aria-pressed=true]{color:#ade9bc;background:#56b37618;border-color:#70cc8a70}
+      .shop-choice[aria-pressed=true]:before{content:'✓';font:bold 12px/10px system-ui;text-align:center;color:#152e1f;background:#78df9c;border-color:#78df9c}
+      .shop-choice[aria-pressed=mixed]{color:#ffc58a;border-color:#ffa64377}
+      .shop-choice[aria-pressed=mixed]:before{border-color:#ffa643;background:radial-gradient(circle,#ffa643 3px,transparent 3.5px)}
+      @media(max-width:335px){.shop-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
       .feed-pet{border-top:1px solid #ffffff14}.feed-pet>summary{padding:7px 0;background:none}.feed-pet>summary .item{min-width:0}.feed-pet>.row{padding:5px 0 5px 10px}.feed-pet>.row small:empty{display:none}
       .switch{display:inline-flex;flex:none;position:relative;width:35px;height:21px;cursor:pointer}.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}.switch span{width:35px;height:21px;border-radius:12px;background:#ffffff24;pointer-events:none}.switch span:after{content:'';display:block;width:15px;height:15px;border-radius:50%;background:#d7dedb;margin:3px;transition:transform .15s}.switch input:checked+span{background:#498060}.switch input:checked+span:after{transform:translateX(14px);background:#f1fff6}.switch input:focus-visible+span{outline:2px solid #6caf84;outline-offset:3px}
       select,input:not([type=checkbox]){background:#161d1acc;border:1px solid #ffffff26;border-radius:4px;padding:5px;max-width:100%;min-width:0}select option{background:#252e29;color:#e5e8e9}.row select{max-width:175px}.row input[type=number]{width:84px}.body>input{width:100%;margin:8px 0}.body>button{margin:6px 5px 3px 0}.primary{background:#3e664b;border-color:#6a9876;color:#f2fff6}.primary:hover{background:#4a775a}.item{display:flex;align-items:center;gap:9px;flex:1;min-width:0}.item img,.fallback{width:25px;height:25px;object-fit:contain;image-rendering:pixelated;flex:none}.fallback{text-align:center;line-height:25px}.grip{color:#88998f;cursor:grab;user-select:none}.arrows{display:flex;flex-direction:column;gap:2px}.arrows button{font-size:10px;padding:0 5px;border-radius:4px}
@@ -2904,7 +3217,7 @@
       .metric-icons{overflow:hidden;min-width:0}.metric-icons span{font-size:10px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .summary{padding:8px;background:#ffffff08;border:1px solid #ffffff13;border-radius:5px;margin:8px 0}footer{padding:6px 10px;border-top:1px solid #ffffff16;font-size:10px;color:#a7b7ad;background:#00000012;overflow-wrap:anywhere;flex:none;max-height:75px;overflow:auto}pre{white-space:pre-wrap;font-size:10px;line-height:1.8;color:#99aaa0;max-height:160px;overflow:auto}.overlay{position:fixed;inset:0;background:#10171299;display:grid;place-items:center;z-index:2147483646}.dialog{background:#262e28;border:1px solid #ffffff24;border-radius:8px;padding:15px;width:370px;max-width:calc(100vw - 24px);box-shadow:0 20px 80px #0007}.dialog ul{max-height:200px;overflow:auto;padding-left:20px}.actions{display:flex;justify-content:flex-end;gap:8px}@media(max-width:520px){.panel{max-height:calc(100dvh - 16px)}.body{padding:0 10px 9px}.row select{max-width:170px}}
     `});
-    icon=button('🐌',()=>{panel.hidden=!panel.hidden;if(!panel.hidden)refresh();},'icon');icon.setAttribute('aria-label','Original Snail 열기');
+    icon=button('🐌',()=>{panel.hidden=!panel.hidden;if(!panel.hidden)refresh(true);},'icon');icon.setAttribute('aria-label','Original Snail 열기');
     icon.onclick=null;
     // Pointer drag and click are separated with the Floating Bell's 4px threshold.
     let drag=null,suppressClick=false;
@@ -4180,7 +4493,7 @@ async function bootSkins() {
         if(!plantRanks.has(frame))plantRanks.set(frame,rank);
       }
     }
-    mutationOrder=['Gold','Rainbow',...(data.enums?.mutationTierOrder || []),...Object.keys(data.mutations || {})];
+    mutationOrder=[...new Set(['Gold','Rainbow',...(data.enums?.mutationTierOrder || []),...Object.keys(data.mutations || {})])].reverse();
     if(ui&&!ui.panel.hidden)render();
   };
   function save() {
