@@ -2,7 +2,7 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.1.0
+// @version      1.1.2
 // @description  내 밭의 샤드·크리스탈 위치별 자동 보충, 전체 설치 및 회수
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -28,7 +28,7 @@
   const TYPES = ['RainWard','SnowWard','ThunderWard','Hunger','XP','Strength'];
   const limit = kind => kind.endsWith('Ward') ? 4 : 1;
   const name = kind => kind.replace('Ward',' Ward');
-  const FRESH = 14400;
+  const FRESH = 14400, REFILL_AT = 60, MAX_ACTIVE = 43200;
   const API = 'https://mg-api.ariedam.fr/assets/sprites/';
   const sprite = (group,id) => API+group+'/'+encodeURIComponent(id)+'.png?v=2531';
   const shardSprite = kind => sprite('items',kind+(limit(kind)===1?'CrystalShard':'Shard'));
@@ -142,15 +142,23 @@
           counts[t.crystalType]++;
     return counts;
   }
-  // A zero-second crystal may linger until the next server patch. Only replenish
-  // a matching, fully depleted crystal. Never top up a live one or pick it up.
+  const refillWindow=s=>Number.isInteger(s) && s>=0 && s<=REFILL_AT;
+  // A recovered shard may have only a few seconds. Do not spend another on
+  // the same countdown just because the first refill still ended below a minute.
+  const shortRefills=new Map();
+  function due(c,t,kind){
+    return t?.objectType==='crystal' && t.crystalType===kind && refillWindow(t.remainingActiveSeconds)
+      && (t.remainingActiveSeconds===0 || shortRefills.get(c.key)!==kind);
+  }
   function target(data,c,kind,counts=activeCounts(data)) {
     if(!data.garden[c.field])return '동기화 대기';
     const t=tileAt(data,c);
     if(t!=null) {
       if(t.objectType!=='crystal')return '사용 중인 칸';
       if(t.crystalType!==kind)return '다른 크리스탈';
-      if(t.remainingActiveSeconds!==0)return '설치됨';
+      if(!due(c,t,kind))return '설치됨';
+      // Adding time to an active crystal uses no additional garden slot.
+      if(t.remainingActiveSeconds>0)return '';
     }
     return counts[kind]>=limit(kind)?'설치 한도':'';
   }
@@ -165,7 +173,7 @@
         const seconds=used?item.remainingActiveSeconds:FRESH, quantity=used?1:item.quantity??1;
         if(typeof key!=='string'||!key||seen.has(key))continue;
         seen.add(key); // The game addresses the first fresh stack by toolId.
-        if(!Number.isInteger(seconds)||seconds<=0||seconds>43200||!Number.isInteger(quantity)||quantity<=0)continue;
+        if(!Number.isInteger(seconds)||seconds<=0||seconds>MAX_ACTIVE||!Number.isInteger(quantity)||quantity<=0)continue;
         const lock=[key,item.id].find(id=>id && inv.favoritedItemIds?.includes(id));
         const unknown=!Array.isArray(inv.favoritedItemIds)||(!lock && !!(item.locked||item.isLocked||item.favorited));
         all.push({stored,used,key,seconds,quantity,lock,unknown,
@@ -187,8 +195,9 @@
   }
   function placement(c,kind,source,data) {
     if(target(data,c,kind))throw Error('설치할 칸이 바뀌었습니다.');
+    const t=tileAt(data,c);
     return {type:'PlaceCrystal',tileType:c.tileType,localTileIndex:c.index,item:source.ref,
-      intent:tileAt(data,c)?{type:'merge',mergeGainSeconds:source.seconds}:{type:'place'}};
+      intent:t?{type:'merge',mergeGainSeconds:Math.min(source.seconds,MAX_ACTIVE-t.remainingActiveSeconds)}:{type:'place'}};
   }
   if(typeof module!=='undefined' && module.exports && typeof window==='undefined'){
     module.exports={cells,SURFACES,choose,placement,settings,target,sources,activeCounts,mySlot};return;
@@ -216,6 +225,7 @@
     data=next;
     mapDirty=true;
     if(id!==account){
+      shortRefills.clear();
       epoch++;
       pending?.fail('계정 연결이 변경되었습니다.');
       account=id;
@@ -266,12 +276,19 @@
       else if(field.endsWith('/remainingActiveSeconds')){
         tick=true;
         const [,list,index]=field.split('/');
-        if(!value || data?.garden?.[list]?.[index]?.remainingActiveSeconds===0)mapDirty=dirty=true;
+        const previous=data?.garden?.[list]?.[index]?.remainingActiveSeconds;
+        if(!value || previous===0)mapDirty=dirty=true;
+        else if(refillWindow(value)!==refillWindow(previous))dirty=true;
       }
     }
     for(const p of patches){inspect(p.path,p.value);if(p.op==='move')inspect(p.from);}
     root=applyPatches(root,patches);
     if(identity)identify();
+    if(data && (identity||dirty))for(const [key,kind] of shortRefills){
+      const t=tileAt(data,cells.get(key));
+      if(t?.crystalType!==kind || !refillWindow(t.remainingActiveSeconds) || !t.remainingActiveSeconds)
+        shortRefills.delete(key);
+    }
     if(identity||dirty||tick){
       pending?.check();
       if(identity||dirty){refresh();schedule();}
@@ -388,11 +405,13 @@
       }
       const ready=check(false);
       if(!ready)return false;
+      const beforeSeconds=tileAt(data,c)?.remainingActiveSeconds??0;
       await command(placement(c,kind,ready,data),d=>{
         const tile=tileAt(d,c);
-        return tile?.objectType==='crystal' && tile.crystalType===kind && tile.remainingActiveSeconds>0
+        return tile?.objectType==='crystal' && tile.crystalType===kind && tile.remainingActiveSeconds>beforeSeconds
           && (find(false)?.quantity||0)<ready.quantity;
       });
+      if(start===epoch && refillWindow(tileAt(data,c)?.remainingActiveSeconds))shortRefills.set(c.key,kind);
       return true;
     }finally{
       if(source.lock && start===epoch && connected()){
@@ -420,8 +439,8 @@
       // Inventory churn while every planned crystal is running costs no lock,
       // no storage I/O and no scan of the rest of the map.
       const needed=Object.entries(config.plan).some(([key,kind])=>{
-        const t=tileAt(data,cells.get(key));
-        return !t || (t.crystalType===kind && t.remainingActiveSeconds===0);
+        const c=cells.get(key),t=tileAt(data,c);
+        return !t || due(c,t,kind);
       });
       if(!needed)return;
     }
@@ -481,7 +500,7 @@
     const next=settings(config);
     change(next);
     write(profile(),next);config=next;changes++;mapDirty=true;
-    if(!paused)status=config.auto?'지속 설치 켜짐 · 빈칸과 만료된 칸을 확인합니다.':'지속 설치 꺼짐 · ➕로 한 번 설치할 수 있습니다.';
+    if(!paused)status=config.auto?'지속 설치 켜짐 · 남은 시간이 1분 이하면 보충합니다.':'지속 설치 꺼짐 · ➕로 한 번 설치할 수 있습니다.';
     refresh();schedule();
   }
 
@@ -785,7 +804,7 @@
   function management(){
     dialog.append(el('div','help','➕는 지속 설치를 꺼도 설정된 칸을 한 번씩 확인합니다.'));
     for(const [key,label,hint] of [
-      ['auto','지속 설치','빈칸에 바로 설치하고 만료되면 한 개씩 보충합니다.'],
+      ['auto','지속 설치','빈칸에 바로 설치하고 남은 시간이 1분 이하면 한 개씩 보충합니다.'],
       ['storage','보관함 속 도구 사용','도구 보관함에서 필요한 만큼 한 개씩 꺼냅니다.'],
       ['locked','잠긴 도구 사용','잠금을 잠시 풀고 사용 후 남은 도구를 다시 잠급니다.'],
       ['collectOnRemove','설정 해제 시 회수','해제한 칸의 크리스탈을 가방으로 돌려보냅니다.']
@@ -820,7 +839,7 @@
       choice.setAttribute('aria-pressed',String(plan===kind));
       options.append(choice);detail.rows.push({kind,stock,count});
     }
-    dialog.append(el('div','help','새 샤드 4시간 · 회수한 도구는 남은 시간만큼 작동합니다. 가동 중인 크리스탈은 유지됩니다.'));
+    dialog.append(el('div','help','새 샤드 4시간 · 회수한 도구는 남은 시간만큼 작동합니다. 같은 종류는 1분 이하일 때 보충합니다.'));
     if(plan){
       detail.remove=btn('이 칸 설정 해제','remove',()=>removePlan(c.key));
       dialog.append(detail.remove);
@@ -830,6 +849,7 @@
     const s=t?.remainingActiveSeconds;
     if(!finite(s))return '';
     if(s<=0)return '만료';
+    if(s<=REFILL_AT)return s+'초 남음';
     const m=Math.ceil(s/60);
     return (m>=60?Math.floor(m/60)+'시간 ':'')+m%60+'분 남음';
   }
@@ -846,8 +866,9 @@
     for(const {kind,c,note,stock,count} of detail.rows){
       if(note){
         const reason=target(data,c,kind,counts);
-        note.textContent=reason==='설치됨'?duration(tileAt(data,c))||reason:
-          reason||choose(data.inventory,kind,config).reason||'설치 대기';
+        const t=tileAt(data,c);
+        note.textContent=reason==='설치됨'?duration(t)||reason:
+          reason || (t?duration(t)+' · ':'')+(choose(data.inventory,kind,config).reason||(t?'보충 대기':'설치 대기'));
       }else{
         const items=sources(data.inventory,kind);
         const total=stored=>items.reduce((n,i)=>n+(i.stored===stored?i.quantity:0),0);
@@ -887,7 +908,7 @@
     });
     function finish(e){
       if(!drag||drag.id!==e.pointerId)return;
-      if(drag.moved){
+      if(drag.moved && !node.hidden){
         suppress=true;
         const {left,top}=node.getBoundingClientRect();
         positions.set(node,{left,top});write(key,{left,top});
@@ -908,6 +929,7 @@
     const launch=btn('💎','',()=>{
       if(visible())hide();else{panel.hidden=false;paint();}
     },'Snail Gem 열기');
+    launch.title+=' · Alt+X 아이콘 숨기기/표시';
     plus=btn('➕','',()=>run(true),'설정한 위치에 한 번 전체 설치');
     tools.append(launch,plus);
     const head=el('header'),brand=el('div','brand'),actions=el('div','actions');
@@ -940,6 +962,17 @@
     notification=el('div','toast');notification.hidden=true;notification.setAttribute('role','status');
     shadow.append(el('style','',styles),tools,panel,overlay,notification);
     draggable(tools,tools,'tools');draggable(panel,head,'panel');position(tools);
+    page.addEventListener('keydown',e=>{
+      if(!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented || e.isComposing)return;
+      // The physical X key also works when the Korean layout reports ㅌ.
+      if(e.code!=='KeyX' && (e.code || e.key?.toLowerCase()!=='x'))return;
+      const target=e.composedPath()[0];
+      if(target?.isContentEditable || target?.closest?.('textarea,select,input:not([type=checkbox]),[role="textbox"]'))return;
+      e.preventDefault();e.stopPropagation();
+      if(e.repeat)return;
+      tools.hidden=!tools.hidden;
+      if(!tools.hidden)position(tools);
+    },true);
     window.addEventListener('resize',()=>{position(tools);position(panel);});
     shadow.addEventListener('keydown',e=>{
       e.stopPropagation();
