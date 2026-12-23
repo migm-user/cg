@@ -2,8 +2,8 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.9.9
-// @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·스킨과 설정 백업
+// @version      1.10.0
+// @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
 // @match        https://magicgarden.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.9.9', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.10.0', KEY = 'snail-in-cherry.settings.v1';
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
   const COLS = 20, ROWS = 10, CAPACITY = 98;
@@ -1306,6 +1306,104 @@
       } finally { this.pending.delete(requestId); }
     }
   }
+  // UTC weather slots and the three-day lunar deck follow the supplied JH_Manager.
+  const WX_DAY=86400000,WX_SLOT=300000,WX_KST=9*3600000;
+  const WX_ICONS={
+    Dawn:['Dawn','🌅'],AmberMoon:['Amber','🌕'],Frost:['눈','🌨️'],Rain:['비','🌧️'],Thunderstorm:['천둥','⛈️']
+  };
+  const WX_BASE={
+    Hydro:{durationMinutes:10,randomTimeSlots:{minFrequencyMinutes:40,maxFrequencyMinutes:60},
+      dropTable:[{weatherId:'Rain',weight:50},{weatherId:'Frost',weight:30},{weatherId:'Thunderstorm',weight:20}]},
+    Lunar:{durationMinutes:10,fixedTimeSlots:[0,48,96,144,192,240],
+      deck:{cycleDays:3,baseWeatherId:'Dawn',dealtWeatherId:'AmberMoon',splits:[[2,2,2],[1,2,3],[1,3,2],[2,1,3],[2,3,1],[3,1,2],[3,2,1]]}}
+  };
+  function weatherRandom(seed) {
+    let n=4022871197;
+    const unit=1/4294967296;
+    function mash(text){
+      for(let i=0;i<text.length;i++){
+        n+=text.charCodeAt(i);
+        let part=0.02519603282416938*n;n=part>>>0;
+        part=(part-n)*n;n=part>>>0;n+=((part-n)*4294967296)>>>0;
+      }
+      return (n>>>0)*unit;
+    }
+    let a=mash(' '),b=mash(' '),c=mash(' '),carry=1;
+    a-=mash(seed);if(a<0)a++;
+    b-=mash(seed);if(b<0)b++;
+    c-=mash(seed);if(c<0)c++;
+    return ()=>{
+      const t=2091639*a+carry*unit;
+      a=b;b=c;carry=Math.floor(t);c=t-carry;return c;
+    };
+  }
+  function forecastDay(day,groups) {
+    let lunar=groups?.Lunar,hydro=groups?.Hydro;
+    const durationOk=g=>Number.isInteger(g?.durationMinutes)&&g.durationMinutes>0&&g.durationMinutes<=240;
+    const slots=lunar?.fixedTimeSlots,deck=lunar?.deck;
+    if(!durationOk(lunar)||!Array.isArray(slots)||!slots.length||!slots.every((s,i)=>Number.isInteger(s)&&s>=0&&s<288&&(!i||slots[i-1]<s))||
+       !Number.isInteger(deck?.cycleDays)||deck.cycleDays<1||!Array.isArray(deck.splits)||!deck.splits.length||
+       !deck.splits.every(s=>Array.isArray(s)&&s.length===deck.cycleDays&&s.every(n=>Number.isInteger(n)&&n>=0))||
+       deck.baseWeatherId!=='Dawn'||deck.dealtWeatherId!=='AmberMoon')lunar=WX_BASE.Lunar;
+    const times=hydro?.randomTimeSlots;
+    if(!durationOk(hydro)||!finite(times?.minFrequencyMinutes)||!finite(times.maxFrequencyMinutes)||
+       times.minFrequencyMinutes<5||times.maxFrequencyMinutes<times.minFrequencyMinutes||times.maxFrequencyMinutes>1440||
+       !Array.isArray(hydro.dropTable)||!hydro.dropTable.length||!hydro.dropTable.every(r=>finite(r?.weight)&&r.weight>0))hydro=WX_BASE.Hydro;
+    const cycle=Math.floor(day/lunar.deck.cycleDays),dayInCycle=day-cycle*lunar.deck.cycleDays;
+    const deal=weatherRandom('quinoa-weather-deck:'+cycle),shuffled=lunar.fixedTimeSlots.slice();
+    const splits=lunar.deck.splits,split=splits[Math.floor(deal()*splits.length)];
+    for(let i=shuffled.length-1;i>0;i--){
+      const j=Math.floor(deal()*(i+1));[shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]];
+    }
+    const offset=split.slice(0,dayInCycle).reduce((sum,n)=>sum+n,0);
+    const amber=new Set(shuffled.slice(offset,offset+split[dayInCycle]));
+    const start=day*WX_DAY,moons=[],skies=[],reserved=new Uint8Array(288);
+    const moonLength=Math.max(1,Math.round(lunar.durationMinutes/5)),length=Math.max(1,Math.round(hydro.durationMinutes/5));
+    for(const slot of lunar.fixedTimeSlots){
+      reserved.fill(1,slot,slot+moonLength);
+      moons.push({id:amber.has(slot)?'AmberMoon':'Dawn',start:start+slot*WX_SLOT,end:start+(slot+moonLength)*WX_SLOT});
+    }
+    const key=new Date(start).toISOString().slice(0,10),random=weatherRandom(key);
+    const min=Math.floor(hydro.randomTimeSlots.minFrequencyMinutes/5),max=Math.floor(hydro.randomTimeSlots.maxFrequencyMinutes/5);
+    const table=hydro.dropTable,total=table.reduce((sum,r)=>sum+r.weight,0);
+    // The winter event changes observed frequencies while /data still lists the normal table.
+    // Approximation from /stats/weather/events, limited to this event and the unmodified table.
+    const winter=key>='2026-12-16'&&key<'2026-12-29'&&table.map(r=>r.weatherId+r.weight).join(',')==='Rain50,Frost30,Thunderstorm20';
+    for(let slot=Math.floor(random()*min);slot<288;slot+=min+Math.floor(random()*(max-min))){
+      const roll=random();
+      if(slot+length>288||reserved.subarray(slot,slot+length).includes(1))continue;
+      let threshold=roll*total;
+      const id=winter?(roll<.20?'Rain':roll<.81?'Frost':'Thunderstorm'):table.find(r=>(threshold-=r.weight)<=0)?.weatherId;
+      if(['Frost','Rain','Thunderstorm'].includes(id))skies.push({id,start:start+slot*WX_SLOT,end:start+(slot+length)*WX_SLOT});
+    }
+    return {moons,skies};
+  }
+  function weatherForecast(groups) {
+    const days=new Map();
+    return now=>{
+      const first=Math.floor(now/WX_DAY),moons=[],skies=[];
+      for(const d of days.keys())if(d<first||d>=first+4)days.delete(d);
+      for(let day=first;day<first+4 && (moons.length<7||skies.length<24);day++){
+        if(!days.has(day))days.set(day,forecastDay(day,groups));
+        const list=days.get(day);
+        for(const event of list.moons)if(event.end>now&&moons.length<7)moons.push(event);
+        for(const event of list.skies)if(event.start>now&&skies.length<24)skies.push(event);
+      }
+      const hero=moons.shift(),active=hero.start<=now;
+      const next=Math.min(active?hero.end:hero.start,skies[0]?.start??Infinity,(first+1)*WX_DAY);
+      return {hero,active,moons,skies,next};
+    };
+  }
+  function weatherClock(ms,now) {
+    const date=new Date(ms+WX_KST),hour=date.getUTCHours(),minute=date.getUTCMinutes();
+    const days=Math.floor((ms+WX_KST)/WX_DAY)-Math.floor((now+WX_KST)/WX_DAY);
+    return (days>1?'모레 ':days===1?'내일 ':'')+(hour<12?'오전 ':'오후 ')+(hour%12||12)+'시'+(minute?' '+minute+'분':'');
+  }
+  function weatherDuration(ms,short=false) {
+    const sec=Math.max(0,Math.ceil(ms/1000)),h=Math.floor(sec/3600),m=Math.floor(sec/60)%60,s=sec%60;
+    if(short)return [h,m,s].map(n=>String(n).padStart(2,'0')).join(':');
+    return (h?h+'시간 ':'')+(h||m?m+'분 ':'')+s+'초';
+  }
   function failureText(code) {
     const detail = code.slice(0,640);
     if (/inventory.*(full|capacity|space)|(full|capacity).*inventory/i.test(code)) return `인벤토리 가득 참 · ${detail}`;
@@ -1316,6 +1414,7 @@
   const exported = {journalOrder,inventoryCropGroups,FRUIT_MONITOR_CONDITION_DEFAULTS,fruitMonitorConditions,fruitMonitorSnapshot,fruitMetricComplete,fruitMetricState,fruitMonitorCardPlan,inspectFruit, foodAllowed,foodLocked,foodLockKey,lockedFoodAllowed,defaultRooms,roomShortcut,feedChoiceKeys,feedBulkState,setFeedChoices,cleanserFruitSelected,cleanserMutations,growSlotStamp,cleanserTargets,cleanserCount,cleanserAvailable,potGroup,journalPlants,potTilePosition,standingPlantSlot,isPotPlant,potPlantStamp,potTargets,planterCount,planterAvailable,settingsFrom,parseSettings,defaults,orderedTiles,applyPatches,mySlot,accountKey,maxStrength,saleReason,readyEgg,stock,purchaseRecord,shopViewMode,GameLink,NativeGameTeams,members,activeIds,sameIds,webhookURL,purchaseCapacity,storagePlan,hungerPercent,hungryStage,petFoodGroups,chooseFood };
   Object.assign(exported,{inventoryPins,inventoryBagCount,acquiredOutsideBag,purchaseBudget,eggStamp,eggTaps,gainedHatchPet,decorStandingCell,decorPickupTargets,unprotectedProduce,supplementCatalog,journalRewardTargets,cleanserSelectedMutations,cleanserPlan,buyEnabled,petGrowth,growthPlan});
   exported.shopBulkGroups=shopBulkGroups;
+  Object.assign(exported,{weatherForecast,weatherClock,weatherDuration,forecastDay});
   if (typeof module === 'object' && module.exports) { module.exports = exported; return; }
   const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   if (page.__SNAIL_IN_CHERRY__) return;
@@ -2384,7 +2483,15 @@
     return el('div',{ class:'item' },url ? el('img',{ src:url,alt:'',loading:'lazy',onerror:event => event.target.hidden=true }) : el('span',{ text:type==='Egg'?'🥚':'✦',class:'fallback' }),
       el('div',{ class:'grow' },el('div',{class:'label'},title(type,id),...shopBadges(type,id)),el('small',{ text:subtitle })));
   }
+  let forecastUI=null;
+  function stopForecast() {
+    forecastUI?.dispose();forecastUI=null;
+  }
+  function closePanel() {
+    panel.hidden=true;stopForecast();
+  }
   function go(next) {
+    if(next!=='forecast')stopForecast();
     dragEgg=''; shadow?.activeElement?.blur(); view=next; refresh(true);
     if(next==='settings')void refreshNativeTeams();
   }
@@ -2419,6 +2526,7 @@
     syncSkinsControl();
     shadow.querySelector('.connection').textContent=game.root?'● 연결됨':'○ 연결 대기';
     shadow.querySelector('.stop').hidden=!running;
+    if(view==='forecast' && forecastUI && forecastUI.catalog===catalog && !force)return;
     placePanel();
     // Team options must still follow server patches while a select or text field
     // has focus. Update these controls in place without discarding the user's edit.
@@ -2428,7 +2536,7 @@
     if(unchangedView(force))return;
     content.replaceChildren();
     panel.classList.toggle('home',view==='home');
-    const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',growth:'펫 성장',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',settings:'설정' };
+    const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',growth:'펫 성장',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',forecast:'일기 예보',settings:'설정' };
     shadow.querySelector('.page-name').textContent=names[view];
     const back=shadow.querySelector('.back'); back.hidden=view==='home';
     if (view==='home') {
@@ -2447,6 +2555,7 @@
         el('div',{class:'menu-row'},button('🧺 작물 판매',sellCrops,'menu-link'),button('판매',sellCrops,'pill')),
         el('div',{class:'menu-row'},button('🔒 인벤토리 잠금',()=>go('locks'),'menu-link'),button('잠금',()=>go('locks'),'pill')));
       if(homePage===2)content.append(
+        el('div',{class:'menu-row'},button('🌦️ 일기 예보',()=>go('forecast'),'menu-link'),button('열기',()=>go('forecast'),'pill')),
         el('div',{class:'menu-row'},button('📷 숨기기',openSkins,'menu-link'),switchFor(!!skinsAPI()?.getConfig?.().enabled,setSkinsEnabled,'스킨·숨기기 전체 적용')),
         el('div',{class:'menu-row'},button('🪑 장식 회수',()=>go('decor'),'menu-link'),button('회수',()=>void pickupDecor('standing'),'pill')),
         el('div',{class:'menu-row'},el('button',{type:'button',text:'📖 도감 보상',class:'menu-link',disabled:!!running,onclick:claimJournalRewards}),
@@ -2465,6 +2574,7 @@
       if (view==='sell') renderSell();
       if (view==='feed') renderFeed();
       if (view==='growth') renderGrowth();
+      if (view==='forecast') renderForecast();
       if (view==='locks') renderInventoryLocks();
       if (view==='preserve') renderPreservation();
       if (view==='decor') renderDecorPickup();
@@ -2476,6 +2586,113 @@
     placePanel();
   }
   const SHOP_BADGES={Seed:['Seed Shop','#97c786'],Tool:['Tool Shop','#c7bb9d'],Rain:['Rain','#87bfee'],Snow:['Snow','#b0dbe6'],Thunder:['Thunderstorm','#e3cc78'],Dawn:['Dawn','#eea7bc'],Amber:['Amber Moon','#e4b16e'],Spooky:['Spooky Shop','#c3a1e9'],Apology:['Apology Shop','#9fcac6']};
+  function weatherIcon(id) {
+    const [,fallback]=WX_ICONS[id];
+    const icon=el('span',{class:'wx-icon',title:''});
+    icon.setAttribute('aria-hidden','true');
+    let src='';
+    try {
+      const url=new URL(catalog.weathers?.[id]?.sprite);
+      if(url.origin===API)src=url.href;
+    }catch{}
+    if(src)icon.append(el('img',{src,alt:'',draggable:false,decoding:'async',onerror:()=>{icon.textContent=fallback;}}));
+    else icon.textContent=fallback;
+    return icon;
+  }
+  function renderForecast() {
+    stopForecast();
+    const forecast=weatherForecast(catalog.weatherGroups);
+    const clock=()=>game.serverNow()??Date.now();
+    const root=el('section',{class:'forecast',ariaLabel:'일기 예보'});
+    const hero=el('div',{class:'wx-hero'}),phase=el('span',{class:'wx-phase'}),time=el('strong',{class:'wx-time'});
+    const ring=el('div',{class:'wx-ring'}),name=el('strong',{class:'wx-name'}),when=el('span',{class:'wx-when'});
+    hero.append(el('div',{class:'wx-count'},phase,time),el('div',{class:'wx-orbit'},ring),el('div',{class:'wx-caption'},name,when));
+    root.append(hero);
+    function strip(label,kind,hint) {
+      const detail=el('span',{class:'wx-detail',text:hint});
+      const grid=el('div',{class:'wx-grid wx-'+kind,ariaLabel:label,role:'group'});
+      root.append(el('div',{class:'wx-heading'},el('strong',{text:label}),detail),grid);
+      let selected=null,items=[];
+      function describe(now) {
+        const event=selected?.event;
+        const text=event?WX_ICONS[event.id][0]+' · '+(kind==='lunar'?weatherClock(event.start,now):weatherDuration(event.start-now)+' 후'):(items.length?hint:'예정된 날씨 없음');
+        if(detail.textContent!==text)detail.textContent=text;
+      }
+      function highlight(item) {
+        selected?.node.classList.remove('wx-picked');selected=item;
+        selected?.node.classList.add('wx-picked');describe(clock());
+      }
+      function label(event,now) {
+        return WX_ICONS[event.id][0]+' · '+weatherClock(event.start,now);
+      }
+      function relabel(now) {
+        for(const {node,event} of items)node.setAttribute('aria-label',label(event,now));
+        describe(now);
+      }
+      function fill(events,now) {
+        // Upcoming events normally shift by one. Keep the other buttons and images mounted.
+        while(items.length && items[0].event.start!==events[0]?.start){
+          const item=items.shift();
+          if(item===selected)highlight(null);
+          item.node.remove();
+        }
+        const added=document.createDocumentFragment();
+        for(let i=items.length;i<events.length;i++){
+          const event=events[i];
+          const node=el('button',{type:'button',class:'wx-cell',ariaLabel:label(event,now)},weatherIcon(event.id));
+          node.dataset.weather=event.id;node.dataset.start=event.start;
+          const item={node,event};
+          node.addEventListener('pointerenter',e=>{if(e.pointerType!=='touch')highlight(item);});
+          node.addEventListener('pointerleave',e=>{if(e.pointerType!=='touch' && selected===item)highlight(null);});
+          node.addEventListener('focus',()=>highlight(item));
+          node.addEventListener('blur',()=>{if(selected===item)highlight(null);});
+          node.addEventListener('click',()=>highlight(item));
+          items.push(item);added.append(node);
+        }
+        if(added.firstChild)grid.append(added);
+        describe(now);
+      }
+      return {fill,describe,relabel};
+    }
+    const lunar=strip('다음 Dawn · Amber','lunar','시작 시각 · 한국 시간');
+    const hydro=strip('눈 · 비 · 천둥','hydro','시작까지 남은 시간');
+    root.append(el('small',{class:'wx-hint',text:'아이콘에 마우스를 올리거나 눌러 보세요.'}));
+    content.append(root);
+    let timer=null,snapshot=null,last=0,heroId='',start=0;
+    function tick() {
+      clearTimeout(timer);timer=null;
+      if(document.hidden || panel.hidden || view!=='forecast' || !root.isConnected)return;
+      const now=clock();
+      if(!snapshot || now>=snapshot.next || now<last) {
+        snapshot=forecast(now);
+        lunar.fill(snapshot.moons,now);hydro.fill(snapshot.skies,now);
+      }
+      const {hero:event,active}=snapshot;
+      const raw=game.root?.child?.data?.weather;
+      const actual=typeof raw==='string'?raw:raw?.weatherId??raw?.id;
+      const id=active && (actual==='Dawn'||actual==='AmberMoon')?actual:event.id;
+      if(id!==heroId){
+        heroId=id;hero.dataset.weather=id;ring.replaceChildren(weatherIcon(id));name.textContent=WX_ICONS[id][0];
+      }
+      const remaining=(active?event.end:event.start)-now;
+      if(hero.dataset.active!==String(active)){
+        hero.dataset.active=String(active);phase.textContent=active?'진행 중 · 종료까지':'시작까지';
+      }
+      const display=weatherDuration(remaining,true);
+      if(time.textContent!==display)time.textContent=display;
+      if(active)ring.style.setProperty('--wx-progress',(remaining/(event.end-event.start)*100).toFixed(2)+'%');
+      const newDay=last!==0 && Math.floor((last+WX_KST)/WX_DAY)!==Math.floor((now+WX_KST)/WX_DAY);
+      if(start!==event.start||newDay){
+        start=event.start;when.textContent=weatherClock(start,now)+' 시작';
+      }
+      if(newDay){lunar.relabel(now);hydro.relabel(now);}
+      hydro.describe(now);
+      last=now;timer=setTimeout(tick,1000-now%1000+5);
+    }
+    forecastUI={catalog,dispose:()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',tick);}};
+    document.addEventListener('visibilitychange',tick);
+    tick();
+  }
   function shopBadges(type,id) {
     const item=meta(type,id);
     if(type!=='Seed' && (type!=='Tool'||!item.grantedMutation&&!CLEANSER_GROUPS[id]))return [];
@@ -3196,6 +3413,29 @@
       .menu-pages{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #ffffff16;margin-top:8px;padding-top:8px}.menu-pages button{padding:3px 13px}.menu-pages span{font-size:11px;color:#a7b7ad}.menu-pages button:disabled{opacity:.35;cursor:default}
       .pot-actions{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.pot-actions button{flex:1;padding:6px 4px;white-space:nowrap}.pot-crop input{accent-color:#6caf84;flex:none;margin:0 3px}
       .feed-bulk{display:flex;flex-direction:column;gap:5px;margin:7px 0}.feed-bulk button{text-align:left}.room-fields{display:flex;flex-direction:column;gap:4px;width:175px;max-width:65%}.room-fields input{width:100%}
+      .forecast{--wx-green:#a5d7ae;container-type:inline-size;font-variant-numeric:tabular-nums}
+      .wx-hero{--wx-accent:#f3bf94;--wx-tint:251,167,98;display:grid;justify-items:center;gap:7px;padding:11px 8px 10px;border-radius:7px;border:1px solid #ffffff21;background:radial-gradient(ellipse at center,rgba(var(--wx-tint),.11),transparent 75%),#141a1a61}
+      .wx-hero[data-weather=Dawn]{--wx-accent:#f0b9cf;--wx-tint:243,155,194}
+      .wx-count,.wx-caption,.wx-heading{display:flex;align-items:center;gap:8px}
+      .wx-phase,.wx-when{font-size:11px;color:#b3bfbb}.wx-time{font:600 18px/22px system-ui;font-variant-numeric:tabular-nums;color:var(--wx-accent)}
+      .wx-hero[data-active=true] .wx-phase{color:var(--wx-green)}
+      .wx-orbit{display:flex;align-items:center;gap:14px;width:86%;justify-content:center}
+      .wx-orbit:before,.wx-orbit:after{content:'✦';font-size:12px;color:var(--wx-accent);flex:1;opacity:.7;text-align:right;background:linear-gradient(90deg,transparent,rgba(var(--wx-tint),.62)) left center / calc(100% - 18px) 1px no-repeat}
+      .wx-orbit:after{transform:scaleX(-1)}
+      .wx-ring{width:92px;height:92px;border-radius:50%;padding:3px;background:rgba(var(--wx-tint),.32)}
+      .wx-hero[data-active=true] .wx-ring{background:conic-gradient(var(--wx-accent) var(--wx-progress),#ffffff12 0)}
+      .wx-icon{display:grid;place-items:center;line-height:1;pointer-events:none;user-select:none}
+      .wx-ring .wx-icon{height:100%;border-radius:50%;font-size:52px;background:radial-gradient(circle,rgba(var(--wx-tint),.14),transparent 72%),#222724}
+      .wx-icon img{width:1em;height:1em;object-fit:contain;image-rendering:pixelated}
+      .wx-ring .wx-icon img{width:64px;height:64px}.wx-name{color:var(--wx-accent);font-size:14px}.wx-when{border-left:1px solid #ffffff25;padding-left:8px}
+      .wx-heading{justify-content:space-between;flex-wrap:wrap;gap:2px;margin:12px 1px 6px;color:#dfe7e2;font-size:11px}
+      .wx-detail{color:#afbbb4;font-size:11px}.wx-heading:has(+.wx-grid .wx-picked) .wx-detail{color:var(--wx-green)}
+      .wx-grid{display:grid;gap:5px}.wx-lunar{grid-template-columns:repeat(6,minmax(0,1fr))}.wx-hydro{grid-template-columns:repeat(8,minmax(0,1fr))}
+      .wx-cell{display:grid;place-items:center;min-width:0;aspect-ratio:1;padding:0;background:#ffffff05;border-color:#ffffff20;border-radius:6px;font-size:21px}
+      .wx-lunar .wx-cell{font-size:28px;background:#f3bb9110;border-color:#eeb47844}.wx-lunar [data-weather=Dawn]{background:#ed99bb0d;border-color:#d796c23d}
+      .wx-grid .wx-cell.wx-picked,.wx-grid .wx-cell:hover{border-color:#7db98b;background:#4b895736}
+      .wx-hint{text-align:center;margin-top:9px;font-size:10px}
+      @container(max-width:290px){.wx-hydro{grid-template-columns:repeat(6,minmax(0,1fr))}.wx-hydro .wx-cell:nth-child(n+19){display:none}.wx-lunar .wx-cell{font-size:23px}}
       .shop-bulk{padding:7px 0 9px;border-bottom:1px solid #ffffff24}
       .shop-bulk-title{display:flex;align-items:center;justify-content:space-between;color:#cfdbd3;font-size:11px}
       .shop-bulk-title button{min-width:75px}.shop-bulk>small{margin:5px 0 3px}
@@ -3217,7 +3457,7 @@
       .metric-icons{overflow:hidden;min-width:0}.metric-icons span{font-size:10px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .summary{padding:8px;background:#ffffff08;border:1px solid #ffffff13;border-radius:5px;margin:8px 0}footer{padding:6px 10px;border-top:1px solid #ffffff16;font-size:10px;color:#a7b7ad;background:#00000012;overflow-wrap:anywhere;flex:none;max-height:75px;overflow:auto}pre{white-space:pre-wrap;font-size:10px;line-height:1.8;color:#99aaa0;max-height:160px;overflow:auto}.overlay{position:fixed;inset:0;background:#10171299;display:grid;place-items:center;z-index:2147483646}.dialog{background:#262e28;border:1px solid #ffffff24;border-radius:8px;padding:15px;width:370px;max-width:calc(100vw - 24px);box-shadow:0 20px 80px #0007}.dialog ul{max-height:200px;overflow:auto;padding-left:20px}.actions{display:flex;justify-content:flex-end;gap:8px}@media(max-width:520px){.panel{max-height:calc(100dvh - 16px)}.body{padding:0 10px 9px}.row select{max-width:170px}}
     `});
-    icon=button('🐌',()=>{panel.hidden=!panel.hidden;if(!panel.hidden)refresh(true);},'icon');icon.setAttribute('aria-label','Original Snail 열기');
+    icon=button('🐌',()=>{if(!panel.hidden){closePanel();return;}panel.hidden=false;refresh(true);},'icon');icon.setAttribute('aria-label','Original Snail 열기');
     icon.onclick=null;
     // Pointer drag and click are separated with the Floating Bell's 4px threshold.
     let drag=null,suppressClick=false;
@@ -3230,7 +3470,7 @@
     cropIcon.setAttribute('aria-label','작물 관리 열기');enableCropIconDrag();
     content=el('main',{class:'body'});footer=el('footer',{role:'status','ariaLive':'polite',text:status});
     panel=el('section',{class:'panel',hidden:true,ariaLabel:'Original Snail'},el('header',{},
-      el('div',{class:'brand'},el('strong',{text:'Original Snail',class:'title-handle',title:'드래그하여 창 이동'}),button('×',()=>panel.hidden=true)),
+      el('div',{class:'brand'},el('strong',{text:'Original Snail',class:'title-handle',title:'드래그하여 창 이동'}),button('×',closePanel)),
       el('div',{class:'badges'},el('span',{class:'connection',text:'○ 연결 대기'}),el('span',{class:'version',text:VERSION})),
       el('div',{class:'subhead'},button('‹ 뒤로',()=>go('home'),'back'),el('span',{class:'page-name'}))),content,footer,
       button('중지',stopCurrentJob,'stop'));
