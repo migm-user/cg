@@ -1,0 +1,1027 @@
+// ==UserScript==
+// @name         Snail Sorter
+// @namespace    Snail Sorter
+// @author       0_"
+// @version      1.0.1
+// @description  펫 이름 네 구간 설정·새 펫 자동 작명·인벤토리 및 보관함별 맞춤 정렬
+// @match        https://1227719606223765687.discordsays.com/*
+// @match        https://magiccircle.gg/r/*
+// @match        https://magicgarden.gg/r/*
+// @match        https://starweaver.org/r/*
+// @run-at       document-start
+// @inject-into  page
+// @grant        unsafeWindow
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
+// @connect      mg-api.ariedam.fr
+// @updateURL    https://raw.githubusercontent.com/migm-user/cg/main/Snail%20Sorter.user.js
+// @downloadURL  https://raw.githubusercontent.com/migm-user/cg/main/Snail%20Sorter.user.js
+// ==/UserScript==
+
+(function () {
+  'use strict';
+  const clone=value=>JSON.parse(JSON.stringify(value));
+  const finite=Number.isFinite;
+  const own=(o,k)=>Object.prototype.hasOwnProperty.call(o||{},k);
+  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const BOXES={inventory:'인벤토리',PetHutch:'펫 보관함',SeedSilo:'씨앗 보관함',DecorShed:'장식 보관함',ToolShack:'도구 보관함',FeedingTrough:'먹이통'};
+  const TYPES={Seed:'씨앗',Egg:'알',Pet:'펫',Produce:'작물',Plant:'화분',Tool:'도구',Decor:'장식'};
+  const CATEGORIES={ability:'능력',Pet:'종류',max:'최대 레벨',number:'번호',level:'현재 레벨',rarity:'희귀도',mutation:'변이',Egg:'출신 알',text:'직접 입력',none:'비우기'};
+  const RULES={journal:'도감',price:'가격',type:'분류 순서',species:'종류',name:'이름',rarity:'희귀도',quantity:'수량',max:'최대 레벨',level:'현재 레벨',ability:'능력',mutation:'변이',locked:'잠금'};
+  const icons={
+    Worm:'🪱',Snail:'🐌',Bee:'🐝',Chicken:'🐔',Bunny:'🐰',Dragonfly:'🪰',Pig:'🐷',Cow:'🐮',Turkey:'🦃',
+    Squirrel:'🐿️',Turtle:'🐢',Goat:'🐐',SnowFox:'❄️🦊',Stoat:'🦦',WhiteCaribou:'🦌',Pony:'🐴',Sheep:'🐑',
+    Horse:'🐎',Ostrich:'🪶',FireHorse:'🔥🐎',Rooster:'🐓',RedFox:'🦊',Phoenix:'🐦‍🔥',Butterfly:'🦋',
+    Peacock:'🦚',Capybara:'🦫',Bat:'🦇',Platypus:'🦆',ThunderWolf:'⚡🐺',Moth:'🌙🦋',Snake:'🐍',Toad:'🐸',
+    Hedgehog:'🦔',Puffin:'🐧',MuskOx:'🐂'
+  };
+  const marks={
+    'Rainbow Granter':'🌈','Gold Granter':'🟡','Crop Size Boost':'성장','Snow Crop Size Boost':'❄️성장',
+    'Coin Finder':'🪙','Seed Finder':'🌱','Snow Coin Finder':'❄️🪙','Dawn Coin Finder':'🌅🪙','Thunder Coin Finder':'⚡🪙',
+    'Dawn Capture':'🌅','Amber Capture':'🟠','Frost Capture':'❄️','Copycat':'복제','Rebirth':'부활',
+    'Rain Granter':'💧','Snow Granter':'🌨️','Frost Granter':'🧊','Dawnlit Granter':'☀️','Amberlit Granter':'🟧',
+    'Thunderstruck Granter':'⚡','Thundercharger':'⚡충전','Dawnbinder Boost':'🌅강화',
+    'Egg Growth Boost':'🥚','Plant Growth Boost':'🌿','Double Hatch':'쌍둥','Pet Refund':'펫환급',
+    'Weather Mutation Boost':'변이','Pet Mutation Boost':'펫변이','Hatch XP Boost':'부화','Max Strength Boost':'최대',
+    'Hunger Boost':'포만','Hunger Restore':'회복','Sell Boost':'판매','Dust Boost':'가루','Double Harvest':'풍작',
+    'Crop Refund':'환급','Crop Eater':'먹보','XP Boost':'XP','Snow Boost':'눈','Dawn Boost':'새벽','Amber Moon Boost':'호박','Thunder Boost':'번개'
+  };
+
+  function compact(d) {
+    const out={rarities:d.enums?.rarity || ['Common','Uncommon','Rare','Legendary','Mythical','Divine','Celestial']};
+    for(const [type,table] of Object.entries({Seed:'plants',Produce:'plants',Plant:'plants',Pet:'pets',Tool:'items',Egg:'eggs',Decor:'decor',ability:'abilities',mutation:'mutations'})) {
+      out[type]={};
+      for(const [id,entry] of Object.entries(d[table]||{})) {
+        const v=entry.seed || entry;
+        const name=({Seed:entry.seed,Produce:entry.crop,Plant:entry.plant})[type]?.name || entry.name || id;
+        const price=type==='Produce'?entry.crop?.baseSellPrice:type==='Pet'?entry.maturitySellPrice:v.coinPrice;
+        out[type][id]={name,rarity:v.rarity,price,maxScale:entry.maxScale,hours:entry.hoursToMature,parent:entry.rareCropOf};
+      }
+    }
+    return out;
+  }
+  // Local catalog snapshot (2026-12-23). An API outage must not change existing names.
+  const builtin={
+    rarities:["Common","Uncommon","Rare","Legendary","Mythical","Divine","Celestial"],
+    Seed:{"Carrot":{"name":"Carrot Seed","rarity":"Common","price":10},"Cabbage":{"name":"Cabbage Seed","rarity":"Common","price":30},"Strawberry":{"name":"Strawberry Seed","rarity":"Common","price":50},"Aloe":{"name":"Aloe Seed","rarity":"Common","price":135},"Beet":{"name":"Beet Seed","rarity":"Common","price":210},"Daisy":{"name":"Daisy Seed","rarity":"Uncommon","price":100},"PurpleDaisy":{"name":"Purple Daisy Seed","rarity":"Legendary","price":0,"parent":"Daisy"},"Clover":{"name":"Clover Seed","rarity":"Uncommon","price":170},"FourLeafClover":{"name":"Four-Leaf Clover Seed","rarity":"Legendary","price":170,"parent":"Clover"},"Rose":{"name":"Rose Seed","rarity":"Uncommon","price":229},"FavaBean":{"name":"Fava Bean","rarity":"Uncommon","price":250},"Delphinium":{"name":"Delphinium Seed","rarity":"Uncommon","price":300},"Snowdrop":{"name":"Snowdrop Seed","rarity":"Uncommon","price":300},"SnowdropDouble":{"name":"Double Snowdrop Seed","rarity":"Legendary","price":0,"parent":"Snowdrop"},"Blueberry":{"name":"Blueberry Seed","rarity":"Uncommon","price":400},"Apple":{"name":"Apple Seed","rarity":"Uncommon","price":500},"OrangeTulip":{"name":"Tulip Seed","rarity":"Uncommon","price":600},"Tomato":{"name":"Tomato Seed","rarity":"Uncommon","price":800},"Daffodil":{"name":"Daffodil Seed","rarity":"Rare","price":1000},"Corn":{"name":"Corn Kernel","rarity":"Rare","price":1300},"Watermelon":{"name":"Watermelon Seed","rarity":"Rare","price":2500},"Echeveria":{"name":"Echeveria Cutting","rarity":"Rare","price":2500},"Pumpkin":{"name":"Pumpkin Seed","rarity":"Rare","price":3000},"Cattail":{"name":"Cattail Seed","rarity":"Rare","price":4000},"VariegatedCattail":{"name":"Variegated Cattail Seed","rarity":"Legendary","price":0,"parent":"Cattail"},"Pear":{"name":"Pear Seed","rarity":"Rare","price":6000},"Gentian":{"name":"Gentian Seed","rarity":"Rare","price":9000},"Lavender":{"name":"Lavender Seed","rarity":"Rare","price":10000},"Coconut":{"name":"Coconut Seed","rarity":"Legendary","price":10000},"PineTree":{"name":"Pinecone","rarity":"Legendary","price":12000},"Banana":{"name":"Banana Seed","rarity":"Legendary","price":15000},"Leek":{"name":"Leek Seed","rarity":"Legendary","price":15000},"Lily":{"name":"Lily Seed","rarity":"Legendary","price":20000},"Saffron":{"name":"Saffron Seed","rarity":"Legendary","price":30000},"Cardoon":{"name":"Cardoon Seed","rarity":"Legendary","price":30000},"Camellia":{"name":"Camellia Seed","rarity":"Legendary","price":55000},"Squash":{"name":"Squash Seed","rarity":"Legendary","price":55000},"Peach":{"name":"Peach Seed","rarity":"Legendary","price":85000},"BurrosTail":{"name":"Burro's Tail Cutting","rarity":"Legendary","price":93000},"Persimmon":{"name":"Persimmon Seed","rarity":"Legendary","price":120000},"Mushroom":{"name":"Mushroom Spore","rarity":"Mythic","price":150000},"Cactus":{"name":"Cactus Seed","rarity":"Mythic","price":200000},"Bamboo":{"name":"Bamboo Seed","rarity":"Mythic","price":400000},"Eggplant":{"name":"Eggplant Seed","rarity":"Mythic","price":500000},"PricklyPear":{"name":"Prickly Pear Seed","rarity":"Mythic","price":700000},"VioletCort":{"name":"Violet Cort Spore","rarity":"Mythic","price":520000},"Chrysanthemum":{"name":"Chrysanthemum Seed","rarity":"Mythic","price":670000},"Date":{"name":"Date Seed","rarity":"Mythic","price":750000},"Grape":{"name":"Grape Seed","rarity":"Mythic","price":850000},"Poinsettia":{"name":"Poinsettia Seed","rarity":"Mythic","price":900000},"Habanero":{"name":"Habanero Seed","rarity":"Mythic","price":700000},"Pepper":{"name":"Pepper Seed","rarity":"Divine","price":1000000},"Ube":{"name":"Ube Seed","rarity":"Divine","price":1000000},"Milkcap":{"name":"Milkcap Spore","rarity":"Divine","price":1000000},"Lemon":{"name":"Lemon Seed","rarity":"Divine","price":2000000},"PassionFruit":{"name":"Passion Fruit Seed","rarity":"Divine","price":2750000},"DragonFruit":{"name":"Dragon Fruit Seed","rarity":"Divine","price":5000000},"Cacao":{"name":"Cacao Bean","rarity":"Divine","price":10000000},"Lychee":{"name":"Lychee Pit","rarity":"Divine","price":25000000},"Sunflower":{"name":"Sunflower Seed","rarity":"Divine","price":100000000},"Marigold":{"name":"Marigold Seed","rarity":"Divine","price":250000000},"Dawnbreaker":{"name":"Dawnbreaker Spore","rarity":"Celestial","price":10000000},"Emberbloom":{"name":"Emberbloom Pod","rarity":"Celestial","price":25000000},"Embercrown":{"name":"Embercrown Pod","rarity":"Celestial","price":0,"parent":"Emberbloom"},"Starweaver":{"name":"Starweaver Pod","rarity":"Celestial","price":1000000000},"ThunderCelestial":{"name":"Thunderspire Pod","rarity":"Celestial","price":3000000000},"ThunderCelestialShroomPlant":{"name":"Stormcap Pod","rarity":"Celestial","price":3000000000},"DawnCelestial":{"name":"Dawnbinder Pod","rarity":"Celestial","price":10000000000},"MoonCelestial":{"name":"Moonbinder Pod","rarity":"Celestial","price":50000000000},"GhostPlant":{"name":"Ghost Plant Cutting","rarity":"Legendary","price":25000},"Foxfire":{"name":"Foxfire Spore","rarity":"Mythic","price":400000},"Witchfire":{"name":"Witchfire Spore","rarity":"Divine","price":0,"parent":"Foxfire"},"DeadlyNightshade":{"name":"Deadly Nightshade Seed","rarity":"Divine","price":5000000},"Potato":{"name":"Potato Seed","rarity":"Uncommon","price":400},"ScrubFir":{"name":"Scrub Fir Cone","rarity":"Rare","price":5000},"ScrubFirDecorated":{"name":"Decorated Scrub Fir Cone","rarity":"Legendary","price":0,"parent":"ScrubFir"},"BlackTruffle":{"name":"Black Truffle Spore","rarity":"Legendary","price":45000},"DouglasFir":{"name":"Douglas Fir Cone","rarity":"Legendary","price":30000},"Holly":{"name":"Holly Seed","rarity":"Divine","price":10000000},"Enoki":{"name":"Enoki Spore","rarity":"Mythic","price":900000},"VelvetEnoki":{"name":"Velvet Enoki Spore","rarity":"Divine","price":0,"parent":"Enoki"}},
+    Produce:{"Carrot":{"name":"Carrot","rarity":"Common","price":20},"Cabbage":{"name":"Cabbage","rarity":"Common","price":42},"Strawberry":{"name":"Strawberry","rarity":"Common","price":14},"Aloe":{"name":"Aloe","rarity":"Common","price":310},"Beet":{"name":"Beet","rarity":"Common","price":350},"Daisy":{"name":"Daisy","rarity":"Uncommon","price":130},"PurpleDaisy":{"name":"Purple Daisy","rarity":"Legendary","price":9999,"parent":"Daisy"},"Clover":{"name":"Clover","rarity":"Uncommon","price":30},"FourLeafClover":{"name":"Four-Leaf Clover","rarity":"Legendary","price":7777,"parent":"Clover"},"Rose":{"name":"Rose","rarity":"Uncommon","price":300},"FavaBean":{"name":"Fava Bean Pod","rarity":"Uncommon","price":30},"Delphinium":{"name":"Delphinium","rarity":"Uncommon","price":530},"Snowdrop":{"name":"Snowdrop","rarity":"Uncommon","price":250},"SnowdropDouble":{"name":"Double Snowdrop","rarity":"Legendary","price":8888,"parent":"Snowdrop"},"Blueberry":{"name":"Blueberry","rarity":"Uncommon","price":23},"Apple":{"name":"Apple","rarity":"Uncommon","price":800},"OrangeTulip":{"name":"Tulip","rarity":"Uncommon","price":767},"Tomato":{"name":"Tomato","rarity":"Uncommon","price":27},"Daffodil":{"name":"Daffodil","rarity":"Rare","price":1090},"Corn":{"name":"Corn","rarity":"Rare","price":36},"Watermelon":{"name":"Watermelon","rarity":"Rare","price":2708},"Echeveria":{"name":"Echeveria","rarity":"Rare","price":3200},"Pumpkin":{"name":"Pumpkin","rarity":"Rare","price":3700},"Cattail":{"name":"Cattail","rarity":"Rare","price":1800},"VariegatedCattail":{"name":"Variegated Cattail","rarity":"Legendary","price":11111,"parent":"Cattail"},"Pear":{"name":"Pear","rarity":"Rare","price":3000},"Gentian":{"name":"Gentian","rarity":"Rare","price":10000},"Lavender":{"name":"Lavender","rarity":"Rare","price":20000},"Coconut":{"name":"Coconut","rarity":"Legendary","price":12000},"PineTree":{"name":"Pine Tree","rarity":"Legendary","price":75000},"Banana":{"name":"Banana","rarity":"Legendary","price":1750},"Leek":{"name":"Leek","rarity":"Legendary","price":35000},"Lily":{"name":"Lily","rarity":"Legendary","price":20123},"Saffron":{"name":"Saffron","rarity":"Legendary","price":50000},"Cardoon":{"name":"Cardoon","rarity":"Legendary","price":50000},"Camellia":{"name":"Camellia","rarity":"Legendary","price":4875},"Squash":{"name":"Squash","rarity":"Legendary","price":7000},"Peach":{"name":"Peach","rarity":"Legendary","price":9000},"BurrosTail":{"name":"Burro's Tail","rarity":"Legendary","price":6000},"Persimmon":{"name":"Persimmon","rarity":"Legendary","price":25000},"Mushroom":{"name":"Mushroom","rarity":"Mythic","price":160000},"Cactus":{"name":"Cactus","rarity":"Mythic","price":220000},"Bamboo":{"name":"Bamboo Shoot","rarity":"Mythic","price":500000},"Eggplant":{"name":"Eggplant","rarity":"Mythic","price":100000},"PricklyPear":{"name":"Prickly Pear","rarity":"Mythic","price":75000},"VioletCort":{"name":"Violet Cort","rarity":"Mythic","price":600000},"Chrysanthemum":{"name":"Chrysanthemum","rarity":"Mythic","price":18000},"Date":{"name":"Date","rarity":"Mythic","price":15000},"Grape":{"name":"Grape","rarity":"Mythic","price":50000},"Poinsettia":{"name":"Poinsettia","rarity":"Mythic","price":20000},"Habanero":{"name":"Habanero","rarity":"Mythic","price":15000},"Pepper":{"name":"Pepper","rarity":"Divine","price":7000},"Ube":{"name":"Ube","rarity":"Divine","price":2000000},"Milkcap":{"name":"Milkcap","rarity":"Divine","price":3000000},"Lemon":{"name":"Lemon","rarity":"Divine","price":50000},"PassionFruit":{"name":"Passion Fruit","rarity":"Divine","price":200000},"DragonFruit":{"name":"Dragon Fruit","rarity":"Divine","price":30000},"Cacao":{"name":"Cacao Fruit","rarity":"Divine","price":150000},"Lychee":{"name":"Lychee Fruit","rarity":"Divine","price":50000},"Sunflower":{"name":"Sunflower","rarity":"Divine","price":750000},"Marigold":{"name":"Marigold","rarity":"Divine","price":1000000},"Dawnbreaker":{"name":"Dawnbreaker","rarity":"Celestial","price":12000000},"Emberbloom":{"name":"Emberbloom","rarity":"Celestial","price":5000000},"Embercrown":{"name":"Embercrown","rarity":"Celestial","price":15000000,"parent":"Emberbloom"},"Starweaver":{"name":"Starweaver Fruit","rarity":"Celestial","price":10000000},"ThunderCelestial":{"name":"Thunderpeel","rarity":"Celestial","price":100000},"ThunderCelestialShroomPlant":{"name":"Stormcap","rarity":"Celestial","price":1000000},"DawnCelestial":{"name":"Dawnbinder Bulb","rarity":"Celestial","price":11000000},"MoonCelestial":{"name":"Moonbinder Bulb","rarity":"Celestial","price":11000000},"GhostPlant":{"name":"Ghost Plant","rarity":"Legendary","price":100000},"Foxfire":{"name":"Foxfire","rarity":"Mythic","price":100000},"Witchfire":{"name":"Witchfire","rarity":"Divine","price":2500000,"parent":"Foxfire"},"DeadlyNightshade":{"name":"Deadly Nightshade","rarity":"Divine","price":250000},"Potato":{"name":"Potato","rarity":"Uncommon","price":2000},"ScrubFir":{"name":"Scrub Fir","rarity":"Rare","price":7000},"ScrubFirDecorated":{"name":"Decorated Scrub Fir","rarity":"Legendary","price":88888,"parent":"ScrubFir"},"BlackTruffle":{"name":"Black Truffle","rarity":"Legendary","price":150000},"DouglasFir":{"name":"Douglas Fir","rarity":"Legendary","price":200000},"Holly":{"name":"Holly","rarity":"Divine","price":15000},"Enoki":{"name":"Enoki","rarity":"Mythic","price":400000},"VelvetEnoki":{"name":"Velvet Enoki","rarity":"Divine","price":6000000,"parent":"Enoki"}},
+    Plant:{"Carrot":{"name":"Carrot Plant","rarity":"Common","price":10},"Cabbage":{"name":"Cabbage Plant","rarity":"Common","price":30},"Strawberry":{"name":"Strawberry Plant","rarity":"Common","price":50},"Aloe":{"name":"Aloe Plant","rarity":"Common","price":135},"Beet":{"name":"Beet Plant","rarity":"Common","price":210},"Daisy":{"name":"Daisy Patch","rarity":"Uncommon","price":100},"PurpleDaisy":{"name":"Purple Daisy","rarity":"Legendary","price":0,"parent":"Daisy"},"Clover":{"name":"Clover Patch","rarity":"Uncommon","price":170},"FourLeafClover":{"name":"Four-Leaf Clover","rarity":"Legendary","price":170,"parent":"Clover"},"Rose":{"name":"Rose Plant","rarity":"Uncommon","price":229},"FavaBean":{"name":"Fava Bean Plant","rarity":"Uncommon","price":250},"Delphinium":{"name":"Delphinium Plant","rarity":"Uncommon","price":300},"Snowdrop":{"name":"Snowdrop Patch","rarity":"Uncommon","price":300},"SnowdropDouble":{"name":"Double Snowdrop","rarity":"Legendary","price":0,"parent":"Snowdrop"},"Blueberry":{"name":"Blueberry Plant","rarity":"Uncommon","price":400},"Apple":{"name":"Apple Tree","rarity":"Uncommon","price":500},"OrangeTulip":{"name":"Tulip Plant","rarity":"Uncommon","price":600},"Tomato":{"name":"Tomato Plant","rarity":"Uncommon","price":800},"Daffodil":{"name":"Daffodil Plant","rarity":"Rare","price":1000},"Corn":{"name":"Corn Plant","rarity":"Rare","price":1300},"Watermelon":{"name":"Watermelon Plant","rarity":"Rare","price":2500},"Echeveria":{"name":"Echeveria Plant","rarity":"Rare","price":2500},"Pumpkin":{"name":"Pumpkin Plant","rarity":"Rare","price":3000},"Cattail":{"name":"Cattail Patch","rarity":"Rare","price":4000},"VariegatedCattail":{"name":"Variegated Cattail","rarity":"Legendary","price":0,"parent":"Cattail"},"Pear":{"name":"Pear Tree","rarity":"Rare","price":6000},"Gentian":{"name":"Gentian Plant","rarity":"Rare","price":9000},"Lavender":{"name":"Lavender Plant","rarity":"Rare","price":10000},"Coconut":{"name":"Coconut Tree","rarity":"Legendary","price":10000},"PineTree":{"name":"Pine Tree","rarity":"Legendary","price":12000},"Banana":{"name":"Banana Plant","rarity":"Legendary","price":15000},"Leek":{"name":"Leek Plant","rarity":"Legendary","price":15000},"Lily":{"name":"Lily Plant","rarity":"Legendary","price":20000},"Saffron":{"name":"Saffron Plant","rarity":"Legendary","price":30000},"Cardoon":{"name":"Cardoon Plant","rarity":"Legendary","price":30000},"Camellia":{"name":"Camellia Hedge","rarity":"Legendary","price":55000},"Squash":{"name":"Squash Plant","rarity":"Legendary","price":55000},"Peach":{"name":"Peach Tree","rarity":"Legendary","price":85000},"BurrosTail":{"name":"Burro's Tail Plant","rarity":"Legendary","price":93000},"Persimmon":{"name":"Persimmon Tree","rarity":"Legendary","price":120000},"Mushroom":{"name":"Mushroom Plant","rarity":"Mythic","price":150000},"Cactus":{"name":"Cactus Plant","rarity":"Mythic","price":200000},"Bamboo":{"name":"Bamboo Plant","rarity":"Mythic","price":400000},"Eggplant":{"name":"Eggplant Plant","rarity":"Mythic","price":500000},"PricklyPear":{"name":"Prickly Pear Cactus","rarity":"Mythic","price":700000},"VioletCort":{"name":"Violet Cort Plant","rarity":"Mythic","price":520000},"Chrysanthemum":{"name":"Chrysanthemum Bush","rarity":"Mythic","price":670000},"Date":{"name":"Date Palm","rarity":"Mythic","price":750000},"Grape":{"name":"Grape Plant","rarity":"Mythic","price":850000},"Poinsettia":{"name":"Poinsettia Bush","rarity":"Mythic","price":900000},"Habanero":{"name":"Habanero Plant","rarity":"Mythic","price":700000},"Pepper":{"name":"Pepper Plant","rarity":"Divine","price":1000000},"Ube":{"name":"Ube Plant","rarity":"Divine","price":1000000},"Milkcap":{"name":"Milkcap Plant","rarity":"Divine","price":1000000},"Lemon":{"name":"Lemon Tree","rarity":"Divine","price":2000000},"PassionFruit":{"name":"Passion Fruit Plant","rarity":"Divine","price":2750000},"DragonFruit":{"name":"Dragon Fruit Plant","rarity":"Divine","price":5000000},"Cacao":{"name":"Cacao Plant","rarity":"Divine","price":10000000},"Lychee":{"name":"Lychee Plant","rarity":"Divine","price":25000000},"Sunflower":{"name":"Sunflower Plant","rarity":"Divine","price":100000000},"Marigold":{"name":"Marigold Plant","rarity":"Divine","price":250000000},"Dawnbreaker":{"name":"Dawnbreaker Plant","rarity":"Celestial","price":10000000},"Emberbloom":{"name":"Emberbloom Patch","rarity":"Celestial","price":25000000},"Embercrown":{"name":"Embercrown","rarity":"Celestial","price":0,"parent":"Emberbloom"},"Starweaver":{"name":"Starweaver Plant","rarity":"Celestial","price":1000000000},"ThunderCelestial":{"name":"Thunderspire","rarity":"Celestial","price":3000000000},"ThunderCelestialShroomPlant":{"name":"Thunderspire","rarity":"Celestial","price":3000000000},"DawnCelestial":{"name":"Dawnbinder","rarity":"Celestial","price":10000000000},"MoonCelestial":{"name":"Moonbinder","rarity":"Celestial","price":50000000000},"GhostPlant":{"name":"Ghost Plant","rarity":"Legendary","price":25000},"Foxfire":{"name":"Foxfire Patch","rarity":"Mythic","price":400000},"Witchfire":{"name":"Witchfire","rarity":"Divine","price":0,"parent":"Foxfire"},"DeadlyNightshade":{"name":"Deadly Nightshade Plant","rarity":"Divine","price":5000000},"Potato":{"name":"Potato Plant","rarity":"Uncommon","price":400},"ScrubFir":{"name":"Scrub Fir Patch","rarity":"Rare","price":5000},"ScrubFirDecorated":{"name":"Decorated Scrub Fir","rarity":"Legendary","price":0,"parent":"ScrubFir"},"BlackTruffle":{"name":"Black Truffle Plant","rarity":"Legendary","price":45000},"DouglasFir":{"name":"Douglas Fir","rarity":"Legendary","price":30000},"Holly":{"name":"Holly Bush","rarity":"Divine","price":10000000},"Enoki":{"name":"Enoki Patch","rarity":"Mythic","price":900000},"VelvetEnoki":{"name":"Velvet Enoki","rarity":"Divine","price":0,"parent":"Enoki"}},
+    Pet:{"Worm":{"name":"Worm","rarity":"Common","price":5000,"maxScale":2,"hours":12},"Snail":{"name":"Snail","rarity":"Common","price":10000,"maxScale":2,"hours":12},"Bee":{"name":"Bee","rarity":"Common","price":30000,"maxScale":2.5,"hours":12},"Chicken":{"name":"Chicken","rarity":"Uncommon","price":50000,"maxScale":2,"hours":24},"Bunny":{"name":"Bunny","rarity":"Uncommon","price":75000,"maxScale":2,"hours":24},"Dragonfly":{"name":"Dragonfly","rarity":"Uncommon","price":150000,"maxScale":2.5,"hours":24},"Pig":{"name":"Pig","rarity":"Rare","price":500000,"maxScale":2.5,"hours":72},"Cow":{"name":"Cow","rarity":"Rare","price":1000000,"maxScale":2.5,"hours":72},"Turkey":{"name":"Turkey","rarity":"Rare","price":3000000,"maxScale":2.5,"hours":72},"Squirrel":{"name":"Squirrel","rarity":"Legendary","price":5000000,"maxScale":2,"hours":100},"Turtle":{"name":"Turtle","rarity":"Legendary","price":10000000,"maxScale":2.5,"hours":100},"Goat":{"name":"Goat","rarity":"Legendary","price":20000000,"maxScale":2,"hours":100},"SnowFox":{"name":"Snow Fox","rarity":"Legendary","price":7000000,"maxScale":2,"hours":100},"Stoat":{"name":"Stoat","rarity":"Legendary","price":10000000,"maxScale":2,"hours":100},"WhiteCaribou":{"name":"Caribou","rarity":"Legendary","price":15000000,"maxScale":2.5,"hours":100},"Pony":{"name":"Pony","rarity":"Legendary","price":10000000,"maxScale":2,"hours":72},"Sheep":{"name":"Sheep","rarity":"Legendary","price":20000000,"maxScale":2.5,"hours":100},"Horse":{"name":"Horse","rarity":"Legendary","price":50000000,"maxScale":2.5,"hours":100},"Ostrich":{"name":"Ostrich","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"FireHorse":{"name":"Fire Horse","rarity":"Mythic","price":150000000,"maxScale":2.5,"hours":144},"Rooster":{"name":"Rooster","rarity":"Mythic","price":75000000,"maxScale":2.5,"hours":144},"RedFox":{"name":"Red Fox","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"Phoenix":{"name":"Phoenix","rarity":"Divine","price":250000000,"maxScale":2.5,"hours":168},"Butterfly":{"name":"Butterfly","rarity":"Mythic","price":50000000,"maxScale":2.5,"hours":144},"Peacock":{"name":"Peacock","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"Capybara":{"name":"Capybara","rarity":"Mythic","price":200000000,"maxScale":2.5,"hours":144},"Bat":{"name":"Bat","rarity":"Legendary","price":30000000,"maxScale":2,"hours":100},"Platypus":{"name":"Platypus","rarity":"Legendary","price":70000000,"maxScale":2,"hours":100},"ThunderWolf":{"name":"Thunder Wolf","rarity":"Mythic","price":150000000,"maxScale":2.5,"hours":144},"Moth":{"name":"Moth","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"Snake":{"name":"Snake","rarity":"Mythic","price":50000000,"maxScale":2.5,"hours":144},"Toad":{"name":"Toad","rarity":"Mythic","price":200000000,"maxScale":2.5,"hours":144},"Hedgehog":{"name":"Hedgehog","rarity":"Mythic","price":50000000,"maxScale":2.5,"hours":144},"Puffin":{"name":"Puffin","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"MuskOx":{"name":"Muskox","rarity":"Mythic","price":200000000,"maxScale":2.5,"hours":144}},
+    Tool:{"WateringCan":{"name":"Watering Can","rarity":"Common","price":5000},"PlanterPot":{"name":"Planter Pot","rarity":"Common","price":25000},"CropCleanser":{"name":"Crop Cleanser","rarity":"Common","price":80000},"HydroCleanser":{"name":"Hydro Cleanser","rarity":"Rare","price":1000000},"LunarCleanser":{"name":"Lunar Cleanser","rarity":"Legendary","price":10000000},"Camera":{"name":"Camera","rarity":"Common","price":1000},"WetPotion":{"name":"Wet Potion","rarity":"Common","price":100000},"ChilledPotion":{"name":"Chilled Potion","rarity":"Uncommon","price":150000},"DawnlitPotion":{"name":"Dawnlit Potion","rarity":"Rare","price":400000},"DawnboundPotion":{"name":"Dawnbound Potion","rarity":"Divine","price":75000000},"Shovel":{"name":"Garden Shovel","rarity":"Uncommon","price":1000000},"CarvingKnife":{"name":"Carving Knife","rarity":"Common","price":10000},"FrozenPotion":{"name":"Frozen Potion","rarity":"Mythic","price":800000},"ThunderstruckPotion":{"name":"Thunderstruck Potion","rarity":"Rare","price":600000},"ThunderchargedPotion":{"name":"Thundercharged Potion","rarity":"Divine","price":70000000},"AmberlitPotion":{"name":"Amberlit Potion","rarity":"Mythic","price":1000000},"AmberboundPotion":{"name":"Amberbound Potion","rarity":"Divine","price":100000000},"GoldPotion":{"name":"Gold Potion","rarity":"Divine","price":250000000},"ReplenishPotion":{"name":"Hunger Potion","rarity":"Rare","price":null},"XPPotion":{"name":"XP Potion","rarity":"Legendary","price":null},"RainbowPotion":{"name":"Rainbow Potion","rarity":"Celestial","price":0},"DawnCapsule":{"name":"Dawn Capsule","rarity":"Mythic","price":0},"FrostCapsule":{"name":"Frost Capsule","rarity":"Mythic","price":0},"AmberCapsule":{"name":"Amber Capsule","rarity":"Mythic","price":0},"RainWardShard":{"name":"Rain Ward Shard","rarity":"Rare","price":500000},"SnowWardShard":{"name":"Snow Ward Shard","rarity":"Rare","price":750000},"ThunderWardShard":{"name":"Thunder Ward Shard","rarity":"Rare","price":1000000},"HungerShard":{"name":"Hunger Shard","rarity":"Rare","price":5000000},"XPShard":{"name":"XP Shard","rarity":"Legendary","price":10000000},"StrengthShard":{"name":"Strength Shard","rarity":"Mythic","price":25000000}},
+    Egg:{"CommonEgg":{"name":"Common Egg","rarity":"Common","price":100000},"UncommonEgg":{"name":"Uncommon Egg","rarity":"Uncommon","price":1000000},"RareEgg":{"name":"Rare Egg","rarity":"Rare","price":10000000},"LegendaryEgg":{"name":"Legendary Egg","rarity":"Legendary","price":100000000},"SnowEgg":{"name":"Snow Egg","rarity":"Legendary","price":200000000},"DawnEgg":{"name":"Dawn Egg","rarity":"Legendary","price":300000000},"ThunderEgg":{"name":"Thunder Egg","rarity":"Legendary","price":400000000},"AmberEgg":{"name":"Amber Egg","rarity":"Mythic","price":2000000000},"HorseEgg":{"name":"Horse Egg","rarity":"Legendary","price":200000000},"MythicalEgg":{"name":"Mythical Egg","rarity":"Mythic","price":1000000000},"SpookyEgg":{"name":"Spooky Egg","rarity":"Mythic","price":800000000},"FrostlightEgg":{"name":"Frostlight Egg","rarity":"Mythic","price":800000000},"WinterEgg":{"name":"Winter Egg","rarity":"Legendary","price":80000000}},
+    Decor:{"SmallRock":{"name":"Small Garden Rock","rarity":"Common","price":1000},"MediumRock":{"name":"Medium Garden Rock","rarity":"Common","price":2500},"LargeRock":{"name":"Large Garden Rock","rarity":"Common","price":5000},"HayBale":{"name":"Hay Bale","rarity":"Common","price":6000},"StringLights":{"name":"String Lights","rarity":"Common","price":7000},"ColoredStringLights":{"name":"Colored String Lights","rarity":"Uncommon","price":250000},"GreenStringLights":{"name":"Green String Lights","rarity":"Rare","price":1000000},"BlueStringLights":{"name":"Blue String Lights","rarity":"Rare","price":1000000},"YellowStringLights":{"name":"Yellow String Lights","rarity":"Rare","price":1000000},"PurpleStringLights":{"name":"Purple String Lights","rarity":"Rare","price":1000000},"RedStringLights":{"name":"Pink String Lights","rarity":"Rare","price":1000000},"PaperLantern":{"name":"Paper Lantern","rarity":"Common","price":9000},"FanousLantern":{"name":"Fanous Lantern","rarity":"Common","price":9000},"SmallGravestone":{"name":"Small Gravestone","rarity":"Common","price":8000},"WoodCaribou":{"name":"Wood Caribou","rarity":"Common","price":9000},"WoodBench":{"name":"Wood Bench","rarity":"Common","price":10000},"WoodStoolShort":{"name":"Short Wood Stool","rarity":"Common","price":8000},"WoodStool":{"name":"Tall Wood Stool","rarity":"Common","price":12000},"WoodArch":{"name":"Wood Arch","rarity":"Common","price":20000},"WoodPergola":{"name":"Wood Pergola","rarity":"Common","price":30000},"WoodBridge":{"name":"Wood Bridge","rarity":"Common","price":40000},"WoodLampPost":{"name":"Wood Lamp Post","rarity":"Common","price":80000},"WoodOwl":{"name":"Wood Owl","rarity":"Common","price":90000},"WoodFrog":{"name":"Wood Frog","rarity":"Common","price":95000},"WoodBirdhouse":{"name":"Wood Birdhouse","rarity":"Common","price":100000},"WoodWindmill":{"name":"Wood Windmill","rarity":"Common","price":500000},"MediumGravestone":{"name":"Medium Gravestone","rarity":"Uncommon","price":500000},"StoneCaribou":{"name":"Stone Caribou","rarity":"Uncommon","price":750000},"StoneBench":{"name":"Stone Bench","rarity":"Uncommon","price":1000000},"StoneArch":{"name":"Stone Arch","rarity":"Uncommon","price":4000000},"StoneBridge":{"name":"Stone Bridge","rarity":"Uncommon","price":5000000},"StoneLampPost":{"name":"Stone Lamp Post","rarity":"Uncommon","price":8000000},"StoneGnome":{"name":"Stone Gnome","rarity":"Uncommon","price":9000000},"StoneGnomess":{"name":"Stone Gnomess","rarity":"Uncommon","price":9000000},"StoneBirdbath":{"name":"Stone Birdbath","rarity":"Uncommon","price":10000000},"StonePedestal":{"name":"Stone Pedestal","rarity":"Uncommon","price":12000000},"LargeGravestone":{"name":"Large Gravestone","rarity":"Rare","price":50000000},"MarbleCaribou":{"name":"Marble Caribou","rarity":"Rare","price":50000000},"MarbleBench":{"name":"Marble Bench","rarity":"Rare","price":75000000},"MarbleArch":{"name":"Marble Arch","rarity":"Rare","price":100000000},"MarbleBridge":{"name":"Marble Bridge","rarity":"Rare","price":150000000},"MarblePedestal":{"name":"Marble Pedestal","rarity":"Rare","price":180000000},"MarbleLampPost":{"name":"Marble Lamp Post","rarity":"Rare","price":200000000},"MarbleBlobling":{"name":"Marble Blobling","rarity":"Rare","price":300000000},"MarbleKnight":{"name":"Marble Knight","rarity":"Rare","price":400000000},"MarbleFountain":{"name":"Marble Fountain","rarity":"Rare","price":450000000},"StoneMoonGate":{"name":"Stone Moon Gate","rarity":"Legendary","price":1000000000},"StoneTorch":{"name":"Stone Torch","rarity":"Mythic","price":10000000000},"StoneFirepit":{"name":"Stone Firepit","rarity":"Divine","price":100000000000},"MiniFairyCottage":{"name":"Mini Fairy Cottage","rarity":"Rare","price":500000000},"Cauldron":{"name":"Cauldron","rarity":"Legendary","price":666000000},"HauntLamp":{"name":"Haunt Lamp","rarity":"Uncommon","price":1000000},"WinterDecor1":{"name":"Wreath","rarity":"Legendary","price":500000000},"WinterDecor2":{"name":"Winterstar Lamp","rarity":"Divine","price":100000000000},"WinterDecor3":{"name":"Snow Globe","rarity":"Legendary","price":1000000000},"WinterDecor4":{"name":"Nutcracker","rarity":"Mythic","price":10000000000},"CroakwardenLamp":{"name":"Croakwarden Lamp","rarity":"Mythic","price":10000000000},"HaySheave":{"name":"Hay Sheaf","rarity":"Rare","price":50000000},"Spiderweb":{"name":"Spiderweb","rarity":"Legendary","price":666000000},"StoneGargoyle":{"name":"Stone Gargoyle","rarity":"Mythic","price":10000000000},"WindchimeMoon":{"name":"Moon Windchime","rarity":"Rare","price":100000000},"WindchimeStar":{"name":"Star Windchime","rarity":"Rare","price":100000000},"WindSpinner":{"name":"Wind Spinner","rarity":"Mythic","price":10000000000},"WindTurner":{"name":"Wind Turner","rarity":"Divine","price":100000000000},"StrawScarecrow":{"name":"Straw Scarecrow","rarity":"Legendary","price":1000000000},"MiniFairyForge":{"name":"Mini Fairy Forge","rarity":"Legendary","price":5000000000},"MiniFairyKeep":{"name":"Mini Fairy Keep","rarity":"Mythic","price":25000000000},"MiniWizardTower":{"name":"Mini Wizard Tower","rarity":"Mythic","price":75000000000},"MiniFairyCastle":{"name":"Mini Fairy Castle","rarity":"Divine","price":150000000000},"FeedingTrough":{"name":"Feeding Trough","rarity":"Rare","price":10000000},"DecorShed":{"name":"Decor Shed","rarity":"Divine","price":null},"PetHutch":{"name":"Pet Hutch","rarity":"Divine","price":null},"SeedSilo":{"name":"Seed Silo","rarity":"Divine","price":null},"ToolShack":{"name":"Tool Shack","rarity":"Divine","price":null},"WeatherStation":{"name":"WeatherStation"},"BoobooBooth":{"name":"BoobooBooth"}},
+    ability:{"CoinFinderI":{"name":"Coin Finder I"},"CoinFinderII":{"name":"Coin Finder II"},"CoinFinderIII":{"name":"Coin Finder III"},"CoinFinderIV":{"name":"Coin Finder IV"},"SnowyCoinFinder":{"name":"Snow Coin Finder I"},"SnowyCoinFinderII":{"name":"Snow Coin Finder II"},"DawnCoinFinder":{"name":"Dawn Coin Finder"},"ThunderCoinFinder":{"name":"Thunder Coin Finder"},"SeedFinderI":{"name":"Seed Finder I"},"SeedFinderII":{"name":"Seed Finder II"},"SeedFinderIII":{"name":"Seed Finder III"},"SeedFinderIV":{"name":"Seed Finder IV"},"DustBoost":{"name":"Dust Boost"},"Rebirth":{"name":"Rebirth"},"PlantGrowthBoost":{"name":"Plant Growth Boost I"},"PlantGrowthBoostII":{"name":"Plant Growth Boost II"},"PlantGrowthBoostIII":{"name":"Plant Growth Boost III"},"SnowyPlantGrowthBoost":{"name":"Snow Plant Growth Boost"},"DawnPlantGrowthBoost":{"name":"Dawn Plant Growth Boost"},"AmberPlantGrowthBoost":{"name":"Amber Plant Growth Boost"},"ThunderPlantGrowthBoost":{"name":"Thunder Plant Growth Boost"},"ProduceEater":{"name":"Crop Eater"},"ProduceScaleBoost":{"name":"Crop Size Boost I"},"ProduceScaleBoostII":{"name":"Crop Size Boost II"},"ProduceScaleBoostIII":{"name":"Crop Size Boost III"},"SnowyCropSizeBoost":{"name":"Snow Crop Size Boost"},"ProduceMutationBoost":{"name":"Weather Mutation Boost I"},"ProduceMutationBoostII":{"name":"Weather Mutation Boost II"},"ProduceMutationBoostIII":{"name":"Weather Mutation Boost III"},"SnowyCropMutationBoost":{"name":"Snow Boost I"},"SnowyCropMutationBoostII":{"name":"Snow Boost II"},"DawnBoost":{"name":"Dawn Boost"},"AmberMoonBoost":{"name":"Amber Moon Boost"},"ThunderBoost":{"name":"Thunder Boost"},"EggGrowthBoost":{"name":"Egg Growth Boost I"},"EggGrowthBoostII_NEW":{"name":"Egg Growth Boost II"},"EggGrowthBoostII":{"name":"Egg Growth Boost III"},"SnowyEggGrowthBoost":{"name":"Snow Egg Growth Boost"},"ThunderEggGrowthBoost":{"name":"Thunder Egg Growth Boost"},"AmberEggGrowthBoost":{"name":"Amber Egg Growth Boost"},"PetXpBoost":{"name":"XP Boost I"},"PetXpBoostII":{"name":"XP Boost II"},"PetXpBoostIII":{"name":"XP Boost III"},"SnowyPetXpBoost":{"name":"Snow XP Boost I"},"SnowyPetXpBoostII":{"name":"Snow XP Boost II"},"DawnXpBoost":{"name":"Dawn XP Boost"},"ThunderXpBoost":{"name":"Thunder XP Boost"},"AmberXpBoost":{"name":"Amber XP Boost"},"HungerBoost":{"name":"Hunger Boost I"},"HungerBoostII":{"name":"Hunger Boost II"},"HungerBoostIII":{"name":"Hunger Boost III"},"SnowyHungerBoost":{"name":"Snow Hunger Boost"},"HungerRestore":{"name":"Hunger Restore I"},"HungerRestoreII":{"name":"Hunger Restore II"},"HungerRestoreIII":{"name":"Hunger Restore III"},"SnowyHungerRestore":{"name":"Snow Hunger Restore"},"PetMutationBoost":{"name":"Pet Mutation Boost I"},"PetMutationBoostII":{"name":"Pet Mutation Boost II"},"PetMutationBoostIII":{"name":"Pet Mutation Boost III"},"SellBoostI":{"name":"Sell Boost I"},"SellBoostII":{"name":"Sell Boost II"},"SellBoostIII":{"name":"Sell Boost III"},"SellBoostIV":{"name":"Sell Boost IV"},"ProduceRefund":{"name":"Crop Refund"},"DoubleHarvest":{"name":"Double Harvest"},"PetAgeBoost":{"name":"Hatch XP Boost I"},"PetAgeBoostII":{"name":"Hatch XP Boost II"},"PetAgeBoostIII":{"name":"Hatch XP Boost III"},"PetHatchSizeBoost":{"name":"Max Strength Boost I"},"PetHatchSizeBoostII":{"name":"Max Strength Boost II"},"PetHatchSizeBoostIII":{"name":"Max Strength Boost III"},"DoubleHatch":{"name":"Double Hatch I"},"DoubleHatchII":{"name":"Double Hatch II"},"PetRefund":{"name":"Pet Refund I"},"PetRefundII":{"name":"Pet Refund II"},"RainDance":{"name":"Rain Granter"},"SnowGranter":{"name":"Snow Granter"},"FrostGranter":{"name":"Frost Granter"},"DawnlitGranter":{"name":"Dawnlit Granter"},"AmberlitGranter":{"name":"Amberlit Granter"},"GoldGranter":{"name":"Gold Granter"},"RainbowGranter":{"name":"Rainbow Granter"},"DawnbinderBoost":{"name":"Dawnbinder Boost"},"Copycat":{"name":"Copycat"},"DawnCapture":{"name":"Dawn Capture"},"AmberCapture":{"name":"Amber Capture"},"ThunderstruckGranter":{"name":"Thunderstruck Granter"},"Thundercharger":{"name":"Thundercharger"},"FrostCapture":{"name":"Frost Capture"}},
+    mutation:{"Gold":{"name":"Gold"},"Rainbow":{"name":"Rainbow"},"Wet":{"name":"Wet"},"Chilled":{"name":"Chilled"},"Frozen":{"name":"Frozen"},"Thunderstruck":{"name":"Thunderstruck"},"Dawnlit":{"name":"Dawnlit"},"Ambershine":{"name":"Amberlit"},"Dawncharged":{"name":"Dawnbound"},"Ambercharged":{"name":"Amberbound"},"Thundercharged":{"name":"Thundercharged"}},
+  };
+
+  const segmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+  const chars=value=>Array.from(segmenter.segment(String(value??'').normalize('NFC')),s=>s.segment);
+  const short=value=>chars(value).slice(0,3).join('');
+  const first=value=>typeof value==='string'?value:value?.abilityId||value?.mutationId||value?.id||'';
+  const ability=pet=>first(pet.abilities?.[0]);
+  const mutation=pet=>first(pet.mutations?.[0]);
+  const label=(db,category,key)=>db[category]?.[key]?.name || key;
+  const pretty=key=>String(key).replace(/([a-z])([A-Z])/g,'$1 $2');
+  function levels(pet,db){
+    const meta=db.Pet[pet.petSpecies],scale=pet.targetScale;
+    if(!finite(scale)||scale<=0||!(meta?.maxScale>1))return {};
+    const max=scale<=1?80:scale>=meta.maxScale?100:Math.floor(80+20*((scale-1)/(meta.maxScale-1)));
+    const level=finite(pet.xp)&&pet.xp>=0&&meta.hours>0?Math.floor(max-30+Math.min(30,(30/meta.hours)*(pet.xp/3600))):undefined;
+    return {max,level};
+  }
+  function defaults(box) {
+    return {order:Object.keys(TYPES),rules:(box==='inventory'?['type','journal']:['journal']).map(key=>({key,desc:false}))};
+  }
+  function settings(raw={}) {
+    const parts=['ability','Pet','max','number'].map((fallback,i)=>{
+      const p=raw?.parts?.[i];
+      return {kind:own(CATEGORIES,p?.kind)?p.kind:fallback,text:short(p?.text),
+        width:[1,2,3].includes(p?.width)?p.width:1,maps:p?.maps&&typeof p.maps==='object'?p.maps:{}};
+    });
+    const sorts={};
+    for(const [box,source] of Object.entries(raw?.sorts||{})){
+      if(!Array.isArray(source?.rules)||!Array.isArray(source.order)||!own(BOXES,box))continue;
+      const order=[...new Set([...source.order,...Object.keys(TYPES)])].filter(t=>own(TYPES,t));
+      const rules=source.rules.filter(r=>own(RULES,r?.key)).map(r=>({key:r.key,desc:r.desc===true}));
+      if(rules.length)sorts[box]={order,rules};
+    }
+    return {parts,sorts,auto:raw?.auto===true};
+  }
+  function symbol(db,kind,key) {
+    if(!key)return '';
+    const value=label(db,kind,key);
+    if(kind==='Pet')return icons[key]||short(value);
+    if(kind==='ability'){
+      const base=pretty(value).replace(/ (?:I{1,3}|IV)$/,'');
+      const weather=base.match(/^(Snow|Dawn|Amber|Thunder) (.+)/);
+      if(marks[base])return marks[base];
+      if(weather&&marks[weather[2]])return short(({Snow:'❄️',Dawn:'🌅',Amber:'🟠',Thunder:'⚡'})[weather[1]]+marks[weather[2]]);
+      return short(base.split(' ').map(w=>w[0]).join(''));
+    }
+    if(kind==='mutation')return ({Gold:'🟡',Rainbow:'🌈',Wet:'💧',Chilled:'❄️',Frozen:'🧊',Thunderstruck:'⚡',Dawnlit:'🌅',Ambershine:'🟠'})[key]||short(value);
+    if(kind==='rarity')return ({Common:'일반',Uncommon:'고급',Rare:'희귀',Legendary:'전설',Mythical:'신화',Divine:'신성',Celestial:'천상'})[key]||short(value);
+    return short(value);
+  }
+  function partKey(kind,pet,db) {
+    switch(kind){
+      case 'ability':return ability(pet);
+      case 'Pet':return pet.petSpecies;
+      case 'rarity':return db.Pet[pet.petSpecies]?.rarity;
+      case 'mutation':return mutation(pet);
+      case 'Egg':return pet.sourceEggId;
+      case 'max':case 'level':return levels(pet,db)[kind];
+    }
+  }
+  function matchedAbility(p,pet){
+    const map=p.maps.ability;
+    return (pet.abilities||[]).map(first).find(id=>id&&own(map,id)&&map[id])||'';
+  }
+  function fragment(p,pet,db) {
+    if(p.kind==='text')return short(p.text);
+    if(p.kind==='none'||p.kind==='number')return '';
+    const key=p.kind==='ability'?matchedAbility(p,pet):partKey(p.kind,pet,db);
+    if(key==null || key==='')return ['mutation','ability'].includes(p.kind)?'':null;
+    const map=p.maps[p.kind];
+    return own(map,key)?short(map[key]):symbol(db,p.kind,key);
+  }
+  function pets(data) {
+    const list=[];
+    const add=(pet,box)=>{
+      if(pet?.petSpecies && pet.id && (box==='slot'||pet.itemType==='Pet'))list.push({pet,box});
+    };
+    for(const pet of data?.petSlots||[])add(pet,'slot');
+    for(const pet of data?.inventory?.items||[])add(pet,'inventory');
+    for(const box of data?.inventory?.storages||[])for(const pet of box.items||[])add(pet,box.decorId);
+    return list;
+  }
+  const currentName=pet=>String(pet.name||'').trim().normalize('NFC');
+  // Keep valid numbers attached to their owners even if the bag was re-sorted.
+  // Reserve all names first, then release each old name only when it is replaced.
+  function namePlan(list,parts,db,selected) {
+    const used=new Map();
+    const count=(name,delta)=>used.set(name,(used.get(name)||0)+delta);
+    for(const {pet} of list)count(currentName(pet),1);
+    const numbered=parts.some(p=>p.kind==='number');
+    return list.map(({pet,box})=>{
+      const old=currentName(pet),before=old||label(db,'Pet',pet.petSpecies);
+      const row={pet,box,before,old,selected:selected.has(pet.id)};
+      const base=parts.map(p=>fragment(p,pet,db));
+      const build=n=>base.map((s,i)=>parts[i].kind==='number'?String(n).padStart(parts[i].width,'0'):s);
+      const join=n=>build(n).join('').trim().normalize('NFC');
+      row.bits=build(1);
+      if(!row.selected)return row;
+      if(base.includes(null))return {...row,error:'펫 정보 부족'};
+      const species=label(db,'Pet',pet.petSpecies);
+      count(old,-1);
+      const available=name=>name && name!==species && !used.get(name);
+      let n=1;
+      if(numbered && old && available(old)){
+        // Digits next to the number may be part of a level or a custom label.
+        for(let i=0;i<old.length;i++){
+          for(let size=1;size<=3;size++){
+            const digits=old.slice(i,i+size);
+            if(!/^\d+$/.test(digits))break;
+            if(+digits>0&&join(+digits)===old)n=+digits;
+          }
+        }
+      }
+      if(numbered)while(n<=999&&!available(join(n)))n++;
+      const name=join(n);
+      if(n>999||!available(name)){
+        count(old,1);
+        return {...row,error:n>999?'번호 소진':!name?'빈 이름':name===species?'기본 이름':'이름 중복'};
+      }
+      count(name,1);
+      return {...row,bits:build(n),name,change:name!==old,petId:pet.id};
+    });
+  }
+  function itemKey(item) {
+    switch(item?.itemType){
+      case 'Seed':return item.species;
+      case 'Tool':return item.id??item.toolId;
+      case 'Egg':return item.eggId;
+      case 'Decor':return item.decorId;
+      case 'Plant':case 'Pet':case 'Produce':return item.id;
+    }
+  }
+  function boxItems(data,box){
+    const inv=data?.inventory;
+    if(box!=='inventory')return inv?.storages?.find(s=>s.decorId===box)?.items;
+    const pins=new Set((inv?.toolRing||[]).filter(Boolean).map(p=>p.itemType+':'+p.id));
+    return inv?.items?.filter(i=>!pins.has(i?.itemType+':'+itemKey(i)));
+  }
+  const rank=(values,v)=>{const i=values.indexOf(v);return i>=0?i:undefined;};
+  const collator=new Intl.Collator('ko',{numeric:true,sensitivity:'base'});
+  function compare(a,b,desc=false) {
+    if(a==null||b==null)return (a==null)-(b==null);
+    return (typeof a==='number'&&typeof b==='number'?a-b:collator.compare(a,b))*(desc?-1:1);
+  }
+  const journals=new WeakMap();
+  function journal(db,type,id){
+    if(!journals.has(db))journals.set(db,new Map());
+    const cache=journals.get(db);
+    if(!cache.has(type)){
+      const rows=db[['Plant','Produce'].includes(type)?'Seed':type]||{};
+      const grouped=new Map(),ordered=new Map();
+      for(const [key,meta] of Object.entries(rows)){
+        const parent=meta.parent&&own(rows,meta.parent)?meta.parent:key;
+        if(!grouped.has(parent))grouped.set(parent,[parent]);
+        if(key!==parent)grouped.get(parent).push(key);
+      }
+      const rarity=k=>rank(db.rarities,rows[k].rarity);
+      const keys=[...grouped.keys()].sort((a,b)=>compare(rarity(a),rarity(b))||compare(rows[a].price,rows[b].price));
+      for(const key of keys)for(const child of grouped.get(key))ordered.set(child,ordered.size);
+      cache.set(type,ordered);
+    }
+    return cache.get(type).get(id);
+  }
+  function itemInfo(item,db,order,locks){
+    const type=item.itemType,id=item.petSpecies||item.species||item.toolId||item.decorId||item.eggId;
+    const meta=db[type]?.[id],key=itemKey(item);
+    const species=meta?.name||id;
+    return {key,id,species,name:item.name||species,type:rank(order,type),journal:journal(db,type,id),
+      price:meta?.price,rarity:rank(db.rarities,meta?.rarity),quantity:item.quantity??1,
+      ability:label(db,'ability',ability(item))||undefined,mutation:label(db,'mutation',mutation(item))||undefined,
+      locked:Number(locks.has(key)||!!(item.locked||item.isLocked)),...levels(item,db)};
+  }
+  // Leave a longest increasing subsequence in place. Each remaining item moves once.
+  function moves(from,to){
+    const index=new Map(from.map((id,i)=>[id,i]));
+    const prev=[],tails=[],keep=new Set();
+    for(const id of to){
+      const pos=index.get(id);
+      let lo=0,hi=tails.length;
+      while(lo<hi){const mid=(lo+hi)>>1;if(tails[mid]<pos)lo=mid+1;else hi=mid;}
+      prev[pos]=tails[lo-1];tails[lo]=pos;
+    }
+    for(let i=tails.at(-1);i!=null;i=prev[i])keep.add(from[i]);
+    const steps=[];
+    for(let i=to.length-1;i>=0;i--)if(!keep.has(to[i]))steps.push({itemId:to[i],beforeItemId:to[i+1]});
+    return steps;
+  }
+  function sortPlan(data,box,profile,db){
+    const items=boxItems(data,box);
+    if(!items)return {error:'보관함이 없거나 연결 대기 중입니다.'};
+    const from=items.map(itemKey);
+    if(from.some(k=>typeof k!=='string'||!k)||new Set(from).size!==items.length)return {error:'항목 ID가 없거나 중복되어 정렬할 수 없습니다.'};
+    const locks=new Set(data.inventory.favoritedItemIds||[]);
+    const rows=items.map(i=>itemInfo(i,db,profile.order,locks));
+    rows.sort((a,b)=>{
+      for(const {key,desc} of profile.rules){
+        const d=compare(a[key],b[key],desc);
+        if(d)return d;
+      }
+      return 0;
+    });
+    return {rows,from,steps:moves(from,rows.map(r=>r.key))};
+  }
+
+  function applyPatches(root, patches) {
+    const parts = path => {
+      if (path === '') return [];
+      if (typeof path !== 'string' || !path.startsWith('/')) throw Error('상태 경로 오류');
+      const keys = path.slice(1).split('/').map(s => s.replace(/~1/g,'/').replace(/~0/g,'~'));
+      if (keys.some(k => ['__proto__','constructor','prototype'].includes(k))) throw Error('상태 경로 오류');
+      return keys;
+    };
+    const get = path => parts(path).reduce((v,k) => v?.[k], root);
+    const put = (path, value, op) => {
+      const keys = parts(path);
+      if (!keys.length) { root = op === 'remove' ? null : value; return; }
+      const key = keys.pop(), parent = keys.reduce((v,k) => v?.[k], root);
+      if (!parent || typeof parent !== 'object') throw Error('상태 동기화 경로가 없습니다.');
+      if (Array.isArray(parent)) {
+        const index = key === '-' ? parent.length : Number(key);
+        if (!Number.isInteger(index) || index < 0 || index > parent.length || (op !== 'add' && index === parent.length)) throw Error('상태 배열 범위 오류');
+        if (op === 'add') parent.splice(index,0,value);
+        else if (op === 'remove') parent.splice(index,1);
+        else parent[index] = value;
+      } else if (op === 'remove') delete parent[key];
+      else parent[key] = value;
+    };
+    for (const p of patches) {
+      if (p.op === 'test') { if (JSON.stringify(get(p.path)) !== JSON.stringify(p.value)) throw Error('상태 검증 실패'); }
+      else if (p.op === 'copy' || p.op === 'move') {
+        const value = clone(get(p.from));
+        if (p.op === 'move') put(p.from,null,'remove');
+        put(p.path,value,'add');
+      } else if (['add','replace','remove'].includes(p.op)) put(p.path,p.value,p.op);
+      else throw Error('지원하지 않는 상태 변경입니다.');
+    }
+    return root;
+  }
+  function mySlot(root, selfId) {
+    const slots = root?.child?.data?.userSlots;
+    if (!selfId || !Array.isArray(slots)) return null;
+    const ids=source=>[source,source?.data].filter(Boolean).flatMap(o=>['userId','id','discordUserId','databaseUserId','playerId']
+      .map(key=>o[key]).filter(v=>typeof v==='string'&&v.trim() || finite(v)).map(String));
+    const direct=slots.filter(s=>s && ids(s).includes(String(selfId)));
+    if(direct.length)return direct.length===1?direct[0]:null;
+    const player=root.data?.players?.find(p=>String(p?.id)===String(selfId));
+    const accounts=new Set(ids(player).filter(id=>id!==String(selfId) && !id.startsWith('p_')));
+    const matches=slots.filter(s=>s && ids(s).some(id=>accounts.has(id)));
+    return matches.length===1?matches[0]:null;
+  }
+  function accountKey(root,selfId) {
+    const player=root?.data?.players?.find(p=>String(p?.id)===String(selfId)),slot=mySlot(root,selfId);
+    for(const key of ['databaseUserId','discordUserId','userId'])for(const obj of [player,player?.data,slot,slot?.data]) {
+      const id=obj?.[key];if((typeof id==='string' && id || finite(id)) && !String(id).startsWith('p_'))return String(id);
+    }
+    return '';
+  }
+  // Share the game's command sequence with Original Snail and Snail Gem.
+  function track(ws){
+    if(sessions.has(ws))return sessions.get(ws);
+    const session={next:1,sent:new Map(),chain:Promise.resolve()};
+    sessions.set(ws,session);
+    ws.addEventListener('message',event=>{
+      session.chain=session.chain.then(async()=>{
+        let frame=event.data;
+        if(typeof frame!=='string'){
+          if(typeof frame?.text==='function')frame=await frame.text();
+          else if(frame instanceof ArrayBuffer)frame=new TextDecoder().decode(frame);
+          else return;
+        }
+        if(ws.readyState!==1)return;
+        let msg;
+        try{msg=JSON.parse(frame);}catch{return;}
+        if(msg)receive(ws,msg,session);
+      }).catch(()=>{if(ws===socket)reset('상태 동기화 실패 · 게임을 새로고침하세요.');});
+    });
+    ws.addEventListener('close',()=>{if(ws===socket)reset('연결 끊김 · 재접속 대기');});
+    return session;
+  }
+  function connect(){
+    const Native=page.WebSocket, send=Native.prototype.send;
+    Native.prototype.send=function(payload){
+      const session=track(this);
+      if(this===socket && typeof payload==='string' && payload.includes('"QuinoaCommand"')){
+        let m;
+        try{m=JSON.parse(payload);}catch{}
+        if(m?.type==='QuinoaCommand' && m.requestId){
+          let seq=session.sent.get(m.requestId);
+          if(!seq){
+            seq=Math.max(session.next,Number(m.commandSequence)||1);
+            session.next=seq+1;session.sent.set(m.requestId,seq);
+            if(session.sent.size>512)session.sent.delete(session.sent.keys().next().value);
+          }
+          if(seq!==m.commandSequence){m.commandSequence=seq;payload=JSON.stringify(m);}
+        }
+      }
+      return send.call(this,payload);
+    };
+    page.WebSocket=new Proxy(Native,{construct(target,args,newTarget){
+      const ws=Reflect.construct(target,args,newTarget);track(ws);return ws;
+    }});
+    const existing=page.MagicCircle_RoomConnection?.currentWebSocket;
+    if(existing)track(existing);
+  }
+
+  if(typeof module!=='undefined' && module.exports && typeof window==='undefined'){
+    module.exports={builtin,compact,settings,defaults,short,chars,levels,pets,namePlan,sortPlan,itemKey,moves,boxItems,symbol,mySlot,applyPatches};
+    return;
+  }
+  const page=typeof unsafeWindow==='undefined'?window:unsafeWindow;
+  const read=(key,fallback=null)=>GM_getValue('snail-sorter.'+key,fallback);
+  const write=(key,value)=>GM_setValue('snail-sorter.'+key,value);
+  const sessions=new WeakMap();
+  let socket=null,root=null,self='',data=null,account='',pending=null,job=null,epoch=0;
+  let db=builtin,config=settings(read('defaults')),status='게임 연결 대기',failed=false;
+  let known=new Set(),incoming=new Set(),autoTimer,paintTimer;
+  let panel,icon,head,main,footer,badge,runButton,stopButton,note,summary,listView,segments,preview,shadow;
+  let tab='pet',partIndex=0,box='inventory',scope='all',includeNamed=false,excluded=new Set(),focusPet='';
+  let editing=false,search='',review=null;
+  const profileKey=()=> 'profile.'+account;
+  const save=()=>{
+    if(account)write(profileKey(),config);
+    else {write('defaults',{...config,auto:false});tell('새 계정의 기본 설정으로 저장했습니다.');}
+  };
+  const connected=()=>!!data&&socket?.readyState===1;
+  const profile=()=>config.sorts[box]??=defaults(box);
+  function tell(message,error=false){
+    status=message;failed=error;
+    if(note){note.textContent=message;note.classList.toggle('bad',error);}
+  }
+  function refresh(){
+    if(!panel||panel.hidden||paintTimer)return;
+    paintTimer=setTimeout(()=>{
+      paintTimer=null;
+      if(panel.hidden||job||review)return;
+      if(tab==='pet')paintPets();else paintSort();
+    },120);
+  }
+  function reset(message){
+    epoch++;pending?.fail(message);
+    socket=root=data=null;account='';known.clear();incoming.clear();clearTimeout(autoTimer);autoTimer=null;
+    config=settings(read('defaults'));review=null;excluded.clear();includeNamed=false;editing=false;focusPet='';
+    tell(message);render();
+  }
+  function sync(){
+    data=mySlot(root,self)?.data;
+    if(!Array.isArray(data?.inventory?.items))data=null;
+    const id=data?(accountKey(root,self)||self):'';
+    const all=pets(data);
+    if(id!==account){
+      epoch++;pending?.fail('계정이 변경되었습니다.');
+      account=id;incoming.clear();known=new Set(all.map(r=>r.pet.id));
+      config=settings((id&&read(profileKey()))||read('defaults'));
+      if(id===self)config.auto=false;
+      review=null;excluded.clear();includeNamed=false;editing=false;focusPet='';
+      tell(id?'게임 연결됨':'내 인벤토리 동기화 대기');render();
+    }else if(data){
+      for(const {pet} of all){
+        if(!known.has(pet.id)&&config.auto&&!currentName(pet))incoming.add(pet.id);
+        known.add(pet.id);
+      }
+      pending?.check();refresh();scheduleAuto();
+    }
+  }
+  function receive(ws,m,session){
+    if(m.type==='Welcome'&&m.selfPlayerId&&Array.isArray(m.fullState?.child?.data?.userSlots)){
+      reset('게임 연결 중');socket=ws;self=m.selfPlayerId;root=m.fullState;
+      session.next=Math.max(1,Number(m.executedCommandSequence||0)+1);session.sent.clear();
+      sync();return;
+    }
+    if(ws!==socket||!root)return;
+    if(m.type==='QuinoaCommandResult'&&pending&&m.requestId===pending.id){
+      if(m.ok===true){pending.ack=true;pending.check();}
+      else pending.fail('서버 거절 · '+String(m.message||m.reason||m.code||'조건 확인').slice(0,100));
+    }
+    const patches=m.type==='RoomFrame'?m.state?.patches:m.type==='PartialState'?m.patches:null;
+    if(!Array.isArray(patches)||!patches.length)return;
+    root=applyPatches(root,patches);
+    // Ignore garden and movement traffic. A slot or identity replacement still
+    // requires re-identifying the player even if it touches a different index.
+    const relevant=path=>typeof path==='string'&&(
+      ['','/data','/child','/child/data','/child/data/userSlots'].includes(path)||
+      /^\/data\/players(?:\/\d+(?:\/data)?(?:\/(?:id|userId|discordUserId|databaseUserId|playerId))?)?$/.test(path)||
+      /^\/child\/data\/userSlots\/\d+(?:\/data)?(?:\/(?:id|userId|discordUserId|databaseUserId|playerId))?$/.test(path)||
+      /^\/child\/data\/userSlots\/\d+\/data\/(?:inventory|petSlots)(?:\/|$)/.test(path));
+    if(patches.some(p=>relevant(p.path)||relevant(p.from)))sync();
+  }
+  function command(command,confirmed){
+    return new Promise((resolve,reject)=>{
+      if(pending||!connected())return reject(Error('게임 연결을 확인하세요.'));
+      const id=page.crypto.randomUUID();
+      function finish(error){
+        clearTimeout(timer);pending=null;
+        if(error)reject(Error(error));else resolve();
+      }
+      const timer=setTimeout(()=>finish('응답 지연 · 게임 상태를 확인한 뒤 다시 실행하세요.'),12000);
+      pending={id,ack:false,fail:finish,check(){
+        if(this.ack&&confirmed())finish();
+      }};
+      try{
+        socket.send(JSON.stringify({scopePath:['Room','Quinoa'],type:'QuinoaCommand',requestId:id,
+          commandSequence:sessions.get(socket).next,command}));
+      }catch{finish('게임 연결을 확인하세요.');}
+    });
+  }
+  function scheduleAuto(){
+    if(autoTimer||job||review||!incoming.size||!config.auto||!connected())return;
+    autoTimer=setTimeout(()=>{
+      autoTimer=null;
+      if(job||review||!connected()||!config.auto)return;
+      const list=pets(data),ids=new Set(list.filter(r=>incoming.has(r.pet.id)&&!currentName(r.pet)).map(r=>r.pet.id));
+      incoming.clear();
+      const plan=namePlan(list,config.parts,db,ids);
+      const changes=plan.filter(r=>r.change);
+      if(changes.length)execute({kind:'auto',changes});
+      else if(plan.some(r=>r.error))tell('새 펫 이름을 만들 수 없습니다. 구간 설정을 확인하세요.',true);
+    },700);
+  }
+  function assertActive(task){
+    if(task.stop||task.epoch!==epoch||!connected())throw Error('작업 중지');
+  }
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const reorderKeys=target=>boxItems(data,target)?.map(itemKey);
+  async function execute(task){
+    if(job||!connected())return;
+    const sorting=task.kind==='sort',ops=sorting?task.steps:task.changes;
+    const expected=sorting?[...task.from]:null;
+    const action=sorting?'정렬':task.kind==='auto'?'자동 작명':'이름 변경';
+    review=null;job=task;task.epoch=epoch;let done=0;
+    render();
+    try{
+      for(const step of ops){
+        if(done)await sleep(180);
+        assertActive(task);
+        tell(action+' 진행 중 · '+done+' / '+ops.length);
+        if(sorting){
+          const target=task.box;
+          if(!same(reorderKeys(target),expected))throw Error('목록이 바뀌었습니다. 다시 확인하세요.');
+          expected.splice(expected.indexOf(step.itemId),1);
+          const pos=step.beforeItemId===undefined?expected.length:expected.indexOf(step.beforeItemId);
+          expected.splice(pos,0,step.itemId);
+          await command({type:'MoveItem',from:target,to:target,...step},()=>same(reorderKeys(target),expected));
+        }else{
+          const id=step.petId,list=pets(data),live=list.find(r=>r.pet.id===id);
+          if(!live||currentName(live.pet)!==step.old||live.box!==step.box||
+             config.parts.some((p,i)=>p.kind!=='number'&&fragment(p,live.pet,db)!==step.bits[i])||
+             list.some(r=>r.pet.id!==id&&currentName(r.pet)===step.name))
+            throw Error('펫 정보가 바뀌었습니다. 다시 확인하세요.');
+          await command({type:'NamePet',petItemId:id,name:step.name},()=>
+            pets(data).some(r=>r.pet.id===id&&currentName(r.pet)===step.name));
+        }
+        done++;
+      }
+      tell(action+' 완료 · '+done+(sorting?'회 이동':'마리'));
+    }catch(error){
+      if(task.epoch===epoch){
+        if(task.kind==='auto'){config.auto=false;incoming.clear();save();}
+        tell((task.kind==='auto'?'자동 작명 꺼짐 · ':'')+done+'/'+ops.length+' · '+error.message,true);
+      }
+    }finally{
+      job=null;render();scheduleAuto();
+    }
+  }
+  function updateCatalog(){
+    if(typeof GM_xmlhttpRequest!=='function')return;
+    GM_xmlhttpRequest({method:'GET',url:'https://mg-api.ariedam.fr/data',timeout:12000,anonymous:true,
+      onload(r){
+        try{
+          if(r.status!==200)return;
+          const raw=JSON.parse(r.responseText);
+          if(!['pets','abilities','plants','items','eggs','decor','mutations'].every(k=>Object.keys(raw[k]||{}).length))return;
+          const latest=compact(raw);
+          for(const key of Object.keys(builtin))if(key!=='rarities')latest[key]={...builtin[key],...latest[key]};
+          db=latest;refresh();
+        }catch{ /* The bundled catalog remains usable offline. */ }
+      }
+    });
+  }
+
+  function el(tag,cls='',text){
+    const e=document.createElement(tag);
+    if(cls)e.className=cls;
+    if(text!=null)e.textContent=text;
+    return e;
+  }
+  function line(cls,...children){
+    const e=el('div',cls);e.append(...children);return e;
+  }
+  function btn(text,click,cls='',title=''){
+    const b=el('button',cls,text);b.type='button';b.onclick=click;
+    if(title){b.title=title;b.setAttribute('aria-label',title);}
+    return b;
+  }
+  function select(value,options,label,change){
+    const e=el('select');
+    for(const [key,text] of Object.entries(options)){
+      const opt=el('option','',text);opt.value=key;e.append(opt);
+    }
+    e.value=value;e.setAttribute('aria-label',label);e.onchange=()=>change(e.value);return e;
+  }
+  function check(text,checked,change,cls=''){
+    const wrap=el('label','check '+cls),input=el('input');
+    input.type='checkbox';input.checked=checked;
+    input.onchange=()=>change(input.checked);
+    wrap.append(input,el('span','',text));return wrap;
+  }
+  function textInput(value,hint,label,change){
+    const e=el('input');e.type='text';e.value=value;e.placeholder=hint;e.autocomplete='off';e.spellcheck=false;
+    e.setAttribute('aria-label',label);
+    let composing=false;
+    function update(){
+      if(!e.isConnected||composing)return;
+      const clipped=short(e.value);
+      if(e.value!==clipped)e.value=clipped;
+      change(clipped);save();paintPets();
+    }
+    e.onfocus=()=>e.select();
+    e.oncompositionstart=()=>{composing=true;};
+    e.oninput=event=>{if(!event.isComposing)update();};
+    e.oncompositionend=()=>{composing=false;update();};
+    return e;
+  }
+  function changeSetting(){
+    save();render();
+  }
+  function mappingInput(p,key){
+    const kind=p.kind,map=p.maps[kind]??={},base=symbol(db,kind,key);
+    const input=textInput(map[key]??base,'최대 3자',label(db,kind,key),v=>{
+      if(v)map[key]=v;
+      else if(kind==='ability')map[key]=base;
+      else delete map[key];
+    });
+    input.onblur=()=>{if(!input.value)input.value=base;};
+    return input;
+  }
+  function resetPart(){
+    const index=partIndex;
+    config.parts[index]=settings().parts[index];
+    editing=false;search='';changeSetting();
+    tell((index+1)+'구간을 기본세팅으로 초기화했습니다.');
+  }
+  function paintAbilities(container,p){
+    const map=p.maps.ability??={},registered=Object.keys(map);
+    const add=btn(editing?'목록 닫기':'＋ 능력 추가',()=>{
+      editing=!editing;search='';render();
+      if(editing)main.querySelector('.ability-search')?.focus({preventScroll:true});
+    },'soft add-ability');
+    container.append(line('row',el('b','grow','사용할 능력 '+registered.length+'개'),add));
+    if(editing){
+      const filter=el('input','ability-search'),choices=el('div','choices scroll');
+      filter.type='search';filter.placeholder='능력 검색';filter.value=search;filter.setAttribute('aria-label','능력 검색');
+      const owned=new Set(pets(data).flatMap(({pet})=>(pet.abilities||[]).map(first)).filter(Boolean));
+      const ids=[...new Set([...owned,...Object.keys(db.ability)])].filter(id=>!own(map,id));
+      ids.sort((a,b)=>Number(owned.has(b))-Number(owned.has(a))||collator.compare(label(db,'ability',a),label(db,'ability',b)));
+      function populate(){
+        choices.replaceChildren();
+        for(const id of ids){
+          const name=label(db,'ability',id);
+          if(search&&!(name+' '+id).toLowerCase().includes(search.toLowerCase()))continue;
+          const pick=btn('',()=>{
+            map[id]=symbol(db,'ability',id);
+            search='';editing=false;changeSetting();
+            const field=main.querySelector('.abilities .mapping:last-child input');
+            if(field){field.focus({preventScroll:true});field.scrollIntoView({block:'nearest'});field.select();}
+          },'pick','추가 '+name);
+          pick.dataset.id=id;
+          pick.append(el('span','grow',name),el('small','mint',owned.has(id)?'보유 중  ＋':'＋'));
+          choices.append(pick);
+        }
+        if(!choices.children.length)choices.append(el('small','','추가할 능력이 없습니다.'));
+      }
+      filter.oninput=()=>{search=filter.value.trim();populate();};
+      container.append(filter,choices);populate();
+    }
+    if(registered.length){
+      const list=el('div','abilities scroll');
+      for(const key of registered){
+        const name=label(db,'ability',key);
+        const remove=btn('×',()=>{delete map[key];changeSetting();},'square',name+' 삭제');
+        list.append(line('mapping',el('span','grow',name),mappingInput(p,key),remove));
+      }
+      container.append(list);
+    }
+    container.append(el('small','',registered.length?'펫의 위쪽 능력부터 등록된 하나만 표시합니다. 없으면 이 구간을 건너뜁니다.':'등록된 능력이 없어 이 구간을 건너뜁니다.'));
+  }
+  function paintEditor(container){
+    const p=config.parts[partIndex],kind=p.kind;
+    const row=line('row',el('b','','구간 '+(partIndex+1)),select(kind,CATEGORIES,'구간 카테고리',value=>{
+      p.kind=value;search='';editing=false;changeSetting();
+    }),btn('기본세팅',resetPart,'end reset-part'));
+    container.append(row);
+    if(kind==='ability'){paintAbilities(container,p);return;}
+    if(kind==='text'){
+      container.append(line('row',el('small','grow','직접 입력 · 최대 3자'),textInput(p.text,'최대 3자','직접 입력',v=>p.text=v)));
+    }else if(kind==='number'){
+      container.append(line('row',el('small','grow','빈 번호부터 사용'),select(p.width,{1:'1, 2, 3',2:'01, 02',3:'001, 002'},'번호 자릿수',v=>{p.width=Number(v);changeSetting();})));
+    }else if(kind==='none'){
+      container.append(el('small','','이 구간을 건너뜁니다.'));
+    }else{
+      const quick=el('div','row grow quick');
+      container.append(line('row',quick,btn(editing?'접기  ▴':'전체 편집  ▾',()=>{editing=!editing;search='';render();},'soft edit-all')));
+      if(!editing)return;
+      const filter=el('input'),grid=el('div','map scroll');
+      filter.type='search';filter.placeholder='항목 검색';filter.value=search;filter.setAttribute('aria-label','표기 검색');
+      const keys=new Set(kind==='rarity'?db.rarities:Object.keys(db[kind]||{}));
+      if(kind==='level'||kind==='max')for(let n=kind==='max'?80:50;n<=100;n++)keys.add(String(n));
+      for(const {pet} of pets(data)){
+        const key=partKey(kind,pet,db);if(key)keys.add(String(key));
+      }
+      function populate(){
+        grid.replaceChildren();
+        const names=[...keys].sort((a,b)=>collator.compare(label(db,kind,a),label(db,kind,b)));
+        for(const key of names){
+          const name=label(db,kind,key),value=p.maps[kind]?.[key]||symbol(db,kind,key);
+          if(search&&!(name+' '+key+' '+value).toLowerCase().includes(search.toLowerCase()))continue;
+          const entry=el('label','mapping');
+          entry.append(el('span','',name),mappingInput(p,key));grid.append(entry);
+        }
+        if(!grid.children.length)grid.append(el('small','','검색 결과 없음'));
+      }
+      filter.oninput=()=>{search=filter.value.trim();populate();};
+      container.append(line('row',filter,el('small','','최대 3자 · 지우면 기본값')),grid);
+      populate();
+    }
+  }
+  function paintQuickEditor(pet){
+    const quick=main.querySelector('.quick');
+    if(!quick)return;
+    const p=config.parts[partIndex],key=partKey(p.kind,pet,db);
+    if(editing){quick.textContent='항목별 표기';return;}
+    if(quick.dataset.key===String(key))return;
+    quick.dataset.key=String(key);
+    if(!key){quick.textContent='현재 펫에 정보 없음';return;}
+    quick.replaceChildren(el('span','grow clip',label(db,p.kind,key)),mappingInput(p,key));
+  }
+  const places={all:'전체',slot:'장착 중',inventory:'인벤토리',PetHutch:'펫 보관함'};
+  function petRows(){
+    const all=pets(data),visible=all.filter(r=>scope==='all'||r.box===scope);
+    const ids=new Set(visible.filter(r=>(includeNamed||!currentName(r.pet))&&!excluded.has(r.pet.id)).map(r=>r.pet.id));
+    return namePlan(all,config.parts,db,ids).filter(r=>scope==='all'||r.box===scope);
+  }
+  function example(){
+    const pet={petSpecies:'Turtle',id:'sample',targetScale:2.5,abilities:['RainbowGranter'],sourceEggId:'RareEgg',xp:0,mutations:['Gold']};
+    return namePlan([{pet}],config.parts,db,new Set([pet.id]))[0];
+  }
+  function renderNames(){
+    preview=el('div','hero');
+    segments=el('div','segments');
+    config.parts.forEach((p,i)=>{
+      const button=btn('',()=>{partIndex=i;editing=false;search='';render();},partIndex===i?'chosen':'','구간 '+(i+1)+' '+CATEGORIES[p.kind]);
+      button.append(el('small','',i+1+' · '+CATEGORIES[p.kind]),el('b'));
+      segments.append(button);
+    });
+    const editor=el('div','editor');
+    paintEditor(editor);
+    const auto=check('새 펫 자동 작명',config.auto,v=>{
+      config.auto=v;incoming.clear();save();
+      tell(v?'지금부터 새로 얻은 이름 없는 펫에 적용합니다.':'새 펫 자동 작명 꺼짐');
+    },'switch');
+    auto.title='활성화 후 접속 중 새로 얻은 이름 없는 펫에만 자동 적용';
+    auto.firstChild.disabled=!connected();
+    const mode=check('기존 이름도 변경',includeNamed,v=>{includeNamed=v;excluded.clear();paintPets();});
+    const source=select(scope,places,'펫 위치',v=>{scope=v;excluded.clear();focusPet='';paintPets();});
+    const all=btn('전체 선택',()=>{excluded.clear();paintPets();},'text');
+    const none=btn('선택 해제',()=>{excluded=new Set(petRows().map(r=>r.pet.id));paintPets();},'text');
+    summary=el('b','grow');listView=el('div','results scroll');
+    main.append(preview,segments,editor,line('row between options',auto,mode),line('row',source,summary,all,none),listView);
+    paintPets();
+  }
+  function showList(children){
+    const y=listView.scrollTop;listView.replaceChildren(...children);listView.scrollTop=y;
+  }
+  function paintPets(){
+    const rows=petRows(),changes=rows.filter(r=>r.change),errors=rows.filter(r=>r.error);
+    const target=rows.find(r=>r.pet.id===focusPet&&r.selected)||changes[0]||rows.find(r=>r.selected);
+    const sample=target||example(),{pet}=sample;
+    const name=sample.name||sample.bits.join('').trim()||'—';
+    const title=target?sample.before+' · '+(places[sample.box]||sample.box):'예시 · Turtle';
+    preview.replaceChildren(el('small','',title),line('ornament',el('b','',name)),
+      el('small',sample.error?'bad':'',sample.error||((label(db,'ability',ability(pet))||'능력 없음')+'  ·  '+chars(name).length+' / 12자')));
+    [...segments.children].forEach((b,i)=>b.lastChild.textContent=sample.bits[i]||'—');
+    summary.textContent='변경 '+changes.length+(errors.length?' · 제외 '+errors.length:'');
+    runButton.textContent='이름 적용 · '+changes.length+'마리';
+    runButton.disabled=!connected()||!changes.length||!!job;
+    // Keep the same checkbox nodes while unrelated room patches arrive.
+    const signature=JSON.stringify(rows.map(r=>[r.pet.id,r.box,r.before,r.selected,r.name,r.error,ability(r.pet),includeNamed]));
+    if(listView.lastRows===signature)return;
+    listView.lastRows=signature;
+    const entries=rows.map(r=>{
+      const enabled=includeNamed||!r.old;
+      const selectPet=check('',r.selected,v=>{
+        if(v)excluded.delete(r.pet.id);else excluded.add(r.pet.id);
+        focusPet=r.pet.id;paintPets();
+      });
+      selectPet.firstChild.disabled=!enabled;selectPet.firstChild.setAttribute('aria-label',r.before+' 선택');
+      const before=btn(r.before,()=>{focusPet=r.pet.id;paintPets();},'name grow',r.before+' · '+(places[r.box]||r.box)+' · '+(label(db,'ability',ability(r.pet))||'능력 없음'));
+      before.disabled=!r.selected;
+      const result=r.error||(!enabled?'기존 이름 유지':!r.selected?'선택 안 함':r.change?r.name:'동일');
+      return line('entry',selectPet,el('span','animal',icons[r.pet.petSpecies]||'🐾'),before,el('small','',r.change?'→':''),el('b',r.error?'bad':r.change?'mint':'muted',result));
+    });
+    showList(entries.length?entries:[el('div','empty',connected()?'이 위치에 펫이 없습니다.':'게임에 연결되면 내 펫이 표시됩니다.')]);
+  }
+  function swap(array,i,j){[array[i],array[j]]=[array[j],array[i]];changeSetting();}
+  function renderSort(){
+    const p=profile(),rules=p.rules;
+    const selectBox=select(box,BOXES,'정렬 위치',value=>{box=value;render();});
+    summary=el('b','end mint');
+    main.append(line('row box',selectBox,summary),line('row',el('b','grow','정렬 우선순위'),el('small','','위에서부터 차례로 적용')));
+    const editor=el('div','rules');
+    rules.forEach((r,i)=>{
+      const available=Object.fromEntries(Object.entries(RULES).filter(([k])=>r.key===k||!rules.some(s=>s.key===k)));
+      const dir=btn(r.desc?'↓ 내림차순':'↑ 오름차순',()=>{r.desc=!r.desc;changeSetting();},'soft','방향 '+(i+1));
+      const up=btn('↑',()=>swap(rules,i,i-1),'square','우선순위 올리기 '+(i+1));up.disabled=!i;
+      const down=btn('↓',()=>swap(rules,i,i+1),'square','우선순위 내리기 '+(i+1));down.disabled=i===rules.length-1;
+      const remove=btn('×',()=>{rules.splice(i,1);changeSetting();},'square','기준 삭제 '+(i+1));remove.disabled=rules.length===1;
+      editor.append(line('row',el('b','rank',i+1),select(r.key,available,'정렬 기준 '+(i+1),key=>{r.key=key;changeSetting();}),dir,up,down,remove));
+    });
+    const add=btn('＋ 기준 추가',()=>{
+      const key=Object.keys(RULES).find(k=>!rules.some(r=>r.key===k));
+      if(key){rules.push({key,desc:false});changeSetting();}
+    },'grow');
+    add.disabled=rules.length>=Object.keys(RULES).length;
+    editor.append(line('row',add,btn('기본값',()=>{config.sorts[box]=defaults(box);changeSetting();})));
+    if(rules.some(r=>r.key==='type')){
+      editor.append(el('small','','분류를 누르면 한 칸 앞으로 이동합니다.'));
+      const order=el('div','order');
+      p.order.forEach((type,i)=>{
+        const b=btn(TYPES[type],()=>swap(p.order,i,i-1));b.disabled=!i;order.append(b);
+      });
+      editor.append(order);
+    }
+    main.append(editor);
+    if(rules.some(r=>r.key==='price'))main.append(el('small','','기본 코인 가격 기준 · 작물은 기본 판매가, 펫은 성체 판매가, 화분은 씨앗 가격입니다.'));
+    if(rules.some(r=>r.key==='journal'))main.append(el('small','','도감은 분류별 희귀도와 가격 순입니다. 변종은 원종 뒤에 배치합니다.'));
+    listView=el('div','results sort scroll');
+    main.append(line('row',el('b','grow','정렬 미리보기'),el('small','',box==='inventory'?'퀵슬롯 제외 · 잠금 유지':'보관함 안에서만 이동')),listView);
+    paintSort();
+  }
+  function paintSort(){
+    const p=profile(),plan=sortPlan(data,box,p,db);
+    const n=plan.steps?.length||0;
+    summary.textContent=plan.error?'미연결':plan.rows.length+'칸 · '+(n?n+'회 이동':'정렬됨');
+    runButton.disabled=!connected()||!n||!!job;
+    runButton.textContent=BOXES[box]+' 정렬'+(n?' · '+n+'회':'');
+    const signature=JSON.stringify([plan.rows,plan.from,plan.error]);
+    if(listView.lastRows===signature)return;
+    listView.lastRows=signature;
+    const entries=plan.rows?.map((item,i)=>{
+      const values={type:TYPES[p.order[item.type]],rarity:db.rarities[item.rarity],locked:item.locked?'잠금':'일반',price:item.price?.toLocaleString(),journal:item.journal==null?null:'#'+(item.journal+1)};
+      const info=p.rules.filter(r=>r.key!=='name').map(({key})=>(own(values,key)?values[key]:item[key])??'–').join(' · ');
+      const from=plan.from.indexOf(item.key);
+      const row=line('entry',el('small',from===i?'':'mint',String(i+1).padStart(2,'0')),el('span','grow clip',item.name),el('small','clip',info));
+      row.title=item.name+' · '+(from+1)+' → '+(i+1)+' · '+info;
+      return row;
+    });
+    showList(entries?.length?entries:[el('div','empty',plan.error||'비어 있습니다.')]);
+  }
+
+
+  const positions=new Map();
+  function position(node,p=positions.get(node)){
+    if(!node||node.hidden)return;
+    const w=node.offsetWidth,h=node.offsetHeight;
+    const left=finite(p?.left)?p.left:node===icon?innerWidth-60:innerWidth-w-(innerWidth<520?12:76);
+    const top=finite(p?.top)?p.top:node===icon?innerHeight*.35+162:Math.min(68,innerHeight*.08);
+    node.style.left=Math.max(8,Math.min(innerWidth-w-8,left))+'px';
+    node.style.top=Math.max(8,Math.min(innerHeight-h-8,top))+'px';
+  }
+  function draggable(node,handle,key){
+    let drag=null,suppress=false;
+    positions.set(node,read(key));
+    handle.addEventListener('pointerdown',event=>{
+      if(event.button!==0 || drag || node===panel && event.target.closest('button'))return;
+      suppress=false;
+      const {left,top}=node.getBoundingClientRect();
+      drag={id:event.pointerId,left,top,x:event.clientX,y:event.clientY};
+      event.target.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointermove',e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+      if(!drag.moved && Math.hypot(dx,dy)<4)return;
+      drag.moved=true;
+      const pos={left:drag.left+dx,top:drag.top+dy};
+      positions.set(node,pos);position(node,pos);
+    });
+    function finish(e){
+      if(!drag||drag.id!==e.pointerId)return;
+      if(drag.moved && !node.hidden){
+        suppress=true;
+        const {left,top}=node.getBoundingClientRect();
+        positions.set(node,{left,top});write(key,{left,top});
+      }
+      drag=null;
+    }
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])handle.addEventListener(type,finish);
+    handle.addEventListener('click',e=>{
+      if(suppress && e.detail){e.preventDefault();e.stopImmediatePropagation();suppress=false;}
+    },true);
+  }
+  function start(){
+    if(!connected()||job)return;
+    if(review){
+      execute(review);return;
+    }
+    if(tab==='sort'){
+      const plan=sortPlan(data,box,profile(),db);
+      if(plan.steps?.length)execute({kind:'sort',box,...plan});
+      return;
+    }
+    const changes=petRows().filter(r=>r.change);
+    if(!changes.length)return;
+    review={kind:'name',changes};
+    render();
+  }
+  function cancelReview(){
+    review=null;render();scheduleAuto();
+  }
+  let tabs;
+  function render(){
+    if(!panel||panel.hidden)return;
+    const scroll=main.scrollTop;
+    badge.textContent=connected()?'● 연결됨':'○ 연결 대기';
+    badge.classList.toggle('online',connected());
+    const busy=!!job;
+    tabs.hidden=!!review;
+    [...tabs.children].forEach((b,i)=>{
+      b.classList.toggle('active',i===(tab==='pet'?0:1));b.disabled=busy;
+    });
+    main.replaceChildren();main.inert=busy;
+    runButton.hidden=busy;stopButton.hidden=!busy&&!review;
+    stopButton.textContent=busy?'중지':'취소';
+    if(review){
+      const changes=review.changes,over=changes.filter(r=>r.old).length;
+      main.append(el('b','','이름을 변경할 펫 '+changes.length+'마리'),
+        el('small',over?'bad':'',over?'기존 이름 '+over+'개를 덮어씁니다.':'선택한 펫에 아래 이름을 적용합니다.'));
+      for(const r of changes)main.append(line('entry',el('span','animal',icons[r.pet.petSpecies]||'🐾'),
+        el('span','grow clip',r.before),el('small','','→'),el('b','mint',r.name)));
+      runButton.textContent='변경 확정 · '+changes.length+'마리';runButton.disabled=false;
+    }else if(tab==='pet')renderNames();else renderSort();
+    main.scrollTop=review?0:scroll;
+    tell(status,failed);position(panel);
+  }
+  function mount(){
+    const host=el('div');host.id='snail-sorter';
+    document.documentElement.append(host);shadow=host.attachShadow({mode:'open'});
+    function hide(){
+      panel.hidden=true;review=null;scheduleAuto();
+    }
+    icon=btn('🗃️',()=>{if(panel.hidden){panel.hidden=false;render();}else hide();},'icon','Snail Sorter 열기');
+    panel=el('section','panel');panel.hidden=true;panel.setAttribute('aria-label','Snail Sorter');
+    head=el('header');badge=el('span','badge');
+    head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.0.1'),btn('×',hide,'square','닫기'));
+    function navigate(to){tab=to;main.scrollTop=0;render();}
+    tabs=line('tabs',btn('펫 이름',()=>navigate('pet')),btn('정렬',()=>navigate('sort')));
+    main=el('main','scroll');footer=el('footer');
+    note=el('div','status');note.setAttribute('aria-live','polite');
+    runButton=btn('',start,'primary grow');
+    stopButton=btn('중지',()=>{
+      if(job){job.stop=true;tell('현재 요청 확인 후 중지합니다.');}else cancelReview();
+    },'stop');
+    footer.append(line('row',stopButton,runButton),note);
+    panel.append(head,tabs,main,footer);
+    const style=el('style');
+    style.textContent=`
+      :host{all:initial;color-scheme:dark;font:12px/1.45 system-ui,-apple-system,"Malgun Gothic",sans-serif;color:#e5e8e9}
+      *{box-sizing:border-box}[hidden]{display:none!important}button,input,select{font:inherit;color:inherit}button{cursor:pointer;border:1px solid #ffffff24;background:#ffffff07;border-radius:5px;padding:5px 8px;transition:background .12s}button:hover{background:#ffffff13;border-color:#ffffff40}button:disabled{opacity:.4;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #6caf84;outline-offset:2px}
+      .icon{position:fixed;width:44px;height:44px;padding:0;border-radius:50%;background:#293229ed;color:#fff;font-size:24px;box-shadow:0 5px 18px #0005;z-index:2147483644;touch-action:none;user-select:none;cursor:grab}
+      .panel,.crop-window{position:fixed;right:76px;top:68px;width:340px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);display:flex;flex-direction:column;background:linear-gradient(135deg,#242821f5,#22262ef5);backdrop-filter:blur(16px);border:1px solid #ffffff1c;border-radius:8px;box-shadow:0 14px 40px #0005;z-index:2147483645;overflow:hidden}.panel.home{width:224px}
+      .panel{width:388px;z-index:2147483646;--mint:#a1deb4;--line:#ffffff19;--sub:#b2bdb9;--warm:#ffc58c}
+      header,.row,.entry,.tabs,.check,.mapping,.order{display:flex;align-items:center;gap:7px}
+      header{padding:10px 11px 9px;cursor:move;touch-action:none;user-select:none}
+      strong{font-size:13px;font-weight:650;letter-spacing:-.2px}
+      small,.muted,.status{color:var(--sub);font-size:11px;font-weight:400}
+      b{font-weight:600}
+      .badge{font-size:11px;color:#d5d9d7;padding:2px 6px;border:1px solid var(--line);border-radius:5px}
+      .badge.online,.soft,.chosen,.active,.primary{color:#dff5e5;border-color:#4b8562;background:#32544065}
+      button.primary{background:#375e48;border-color:#59866b;font-weight:650;padding:7px}
+      button.primary:enabled:hover,.soft:enabled:hover,.active:hover{background:#457659}
+      button{white-space:nowrap}
+      .square{padding:0;width:26px;height:26px;font-size:15px;line-height:1;color:#c7cccd}
+      .grow{flex:1;min-width:0}.between{justify-content:space-between}.end{margin-left:auto}
+      .mint{color:var(--mint)}.bad,.stop{color:#ffb4a8}.stop{border-color:#935e5d}
+      .tabs{padding:0 11px 9px;border-bottom:1px solid var(--line)}
+      .tabs button{flex:1}.tabs .active{font-weight:650;color:var(--mint)}
+      .scroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#82968c60 transparent}
+      main{min-height:0;padding:10px 11px;display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:9px}
+      main[inert]{opacity:.7}
+      .hero,.box,.editor,.rules{border:1px solid var(--line);background:#141a1960;border-radius:7px;padding:9px}
+      .hero{text-align:center;padding:9px;background:radial-gradient(ellipse at center,#70492846,transparent 72%),#161b1b66}
+      .hero small:first-child{color:var(--mint)}.hero small{display:block}
+      .ornament{display:flex;align-items:center;justify-content:center;color:var(--warm);font-size:21px;line-height:1.7;gap:9px;overflow-wrap:anywhere}
+      .ornament:before,.ornament:after{content:'✦';font-size:12px;width:16%;text-align:right;padding-right:2px;background:linear-gradient(90deg,transparent,#f6b67790 70%,transparent 71%) left center/100% 1px no-repeat;opacity:.8}
+      .ornament:after{transform:rotate(180deg)}
+      .segments{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+      .segments button{padding:6px 0;white-space:normal}
+      .segments b{display:block;font-size:15px;line-height:1.6;overflow-wrap:anywhere}
+      .segments .chosen{box-shadow:inset 0 -2px #77ac88}.chosen small{color:var(--mint)}
+      .editor,.rules{display:grid;gap:8px}
+      select,input:not([type=checkbox]){padding:5px 6px;border-radius:5px;border:1px solid #ffffff26;background:#202624;min-width:0}
+      select{cursor:pointer;max-width:100%}
+      input[type=text]{width:82px;text-align:center}input::placeholder{color:#c2cbc6;opacity:.88}
+      input[type=search]{flex:1}
+      .map{display:grid;grid-template-columns:1fr 1fr;align-content:start;max-height:160px;gap:5px 9px}
+      .mapping{font-size:11px;justify-content:space-between;gap:4px;line-height:1.18}
+      .mapping input[type=text]{width:56px;font-size:12px;padding:5px 1px;flex-shrink:0;color:var(--mint)}
+      .options{padding:2px 0 9px;border-bottom:1px solid var(--line)}
+      .check{cursor:pointer;gap:5px}
+      input[type=checkbox]{accent-color:#93d8a5;cursor:pointer;margin:0;width:14px;height:14px}
+      .switch input{appearance:none;width:27px;height:16px;border-radius:16px;background:#535f58;position:relative}
+      .switch input:after{content:'';position:absolute;top:3px;left:3px;height:10px;width:10px;border-radius:50%;background:#f4f7f5}
+      .switch input:checked{background:#4b9165}.switch input:checked:after{left:14px}
+      .text,.name{background:none;border-color:transparent;font-size:11px;padding:2px;color:var(--mint)}
+      .name{text-align:left;color:inherit;font-size:12px}.name:disabled{opacity:.85}
+      .entry{border-bottom:1px solid #ffffff0e;min-height:30px;padding:4px 1px}
+      .clip,.name{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+      .entry b{overflow-wrap:anywhere;max-width:60%;text-align:right}
+      .animal{font-size:15px}.results{max-height:155px}.results.sort{max-height:228px}
+      @media(max-height:660px){.results,.results.sort{max-height:none;overflow:visible}}
+      .sort small:last-child{max-width:52%}
+      .empty{text-align:center;padding:14px 4px;color:var(--sub)}
+      .box{background:radial-gradient(ellipse at 85% 30%,#37634870,transparent 68%),#171f1e65}
+      .rank{color:var(--warm);width:14px;text-align:center}
+      .rules select{flex:1}.rules .row{gap:5px}
+      .order{gap:4px;flex-wrap:wrap}.order button{padding:4px 7px;font-size:11px}
+      footer{padding:9px 11px 7px;border-top:1px solid var(--line)}
+      .status{margin-top:6px;overflow-wrap:anywhere;max-height:3em;overflow:auto}
+      @media(max-width:370px){
+        .row{gap:4px}.square{width:22px}.map{grid-template-columns:1fr}
+        .rules .row{gap:3px}.soft{padding:5px}.segments small{font-size:10px}
+        .options,.text{font-size:11px}main{padding:8px}
+      }
+    `;
+    shadow.append(style,icon,panel);
+    draggable(icon,icon,'icon');draggable(panel,head,'panel');position(icon);
+    window.addEventListener('resize',()=>{position(icon);position(panel);});
+    for(const event of ['keydown','keypress','keyup'])panel.addEventListener(event,e=>{
+      e.stopPropagation();
+      if(event==='keydown'&&e.key==='Escape'&&!e.isComposing)review?cancelReview():hide();
+    });
+  }
+  // Protect native typing and IME defaults before the game sees the key.
+  function shieldEditor(event){
+    if(!shadow||event.target!==shadow.host)return;
+    const target=event.composedPath()[0];
+    if(target?.matches?.('input,select')&&event.key!=='Escape')event.stopImmediatePropagation();
+  }
+  for(const type of ['keydown','keypress','keyup','paste','copy','cut'])page.addEventListener(type,shieldEditor,true);
+  connect();
+  if(document.documentElement)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
+  updateCatalog();
+})();
