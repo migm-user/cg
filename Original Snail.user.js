@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.11.2
+// @version      1.11.3
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·단축키·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -30,10 +30,11 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.11.2', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.11.3', KEY = 'snail-in-cherry.settings.v1';
   // 추천 모드를 추가할 때 이름, 한 줄 설명, 해당 스크립트의 다운로드 주소를 입력합니다.
   const RECOMMENDED_MODS = [
     {name:'Snail Gem',description:'크리스탈 설치 관리 모드, Alt+X',url:'https://raw.githubusercontent.com/migm-user/cg/main/Snail%20Gem.user.js'},
+    {name:'Snail Sorter',description:'아이템 정렬 및 펫 네이밍 획일화 모드, Alt+X',url:'https://raw.githubusercontent.com/migm-user/cg/main/Snail%20Sorter.user.js'},
   ];
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
