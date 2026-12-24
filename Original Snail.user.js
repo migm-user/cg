@@ -2,8 +2,8 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.11.6
-// @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·단축키·스킨과 설정 백업
+// @version      1.12.3
+// @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·단축키·설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
 // @match        https://magicgarden.gg/r/*
@@ -16,7 +16,6 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
 // @connect      mg-api.ariedam.fr
-// @connect      magicgarden.gg
 // @connect      discord.com
 // @connect      raw.githubusercontent.com
 // @updateURL    https://raw.githubusercontent.com/migm-user/cg/main/Original%20Snail.user.js
@@ -31,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.11.6', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.12.3', KEY = 'snail-in-cherry.settings.v1';
   // 각 모드의 화면 요소 ID와 고정 다운로드 주소를 등록합니다.
   const RECOMMENDED_MODS = [
     {name:'Original Snail',description:'편의성 모드, 항상 표시',hostId:'snail-in-cherry',url:'https://raw.githubusercontent.com/migm-user/cg/main/Original%20Snail.user.js'},
@@ -1470,29 +1469,6 @@
   } catch { settings = defaults(); }
   let catalog = supplementCatalog({}), catalogSource=null,catalogAt = 0, catalogPromise = null, catalogRetryAt = 0, catalogETag = '', running = null, status = '게임 연결 대기', view = 'home';
   let liveInfo={},liveAt=0,livePromise=null,liveRetryAt=0,homePage=0;
-  const skinsAPI=()=>page.__SNAIL_WITH_SKINS__;
-  function syncSkinsControl() {
-    const control=shadow?.querySelector('input[aria-label="스킨·숨기기 전체 적용"]');
-    if(control){control.disabled=!skinsAPI()?.setEnabled;control.checked=!!skinsAPI()?.getConfig?.().enabled;}
-  }
-  function setSkinsEnabled(value) {
-    const api=skinsAPI();
-    if(!api?.setEnabled){report('스킨 기능 준비 중입니다.');return;}
-    Promise.resolve(api.setEnabled(value)).catch(error=>report(error.message));syncSkinsControl();
-  }
-  function openSkins() {
-    const api=skinsAPI();
-    if(api?.setPanelOpen){syncSkinsCatalog();api.setPanelOpen(true);return;}
-    // Reuse an already running standalone instance without a second renderer hook.
-    const host=document.querySelector('#snail-with-skins'),skinPanel=host?.shadowRoot?.querySelector('.panel');
-    if(skinPanel){host.shadowRoot.querySelector('.launcher')?.remove();host.style.zIndex='2147483646';skinPanel.hidden=false;return;}
-    report('스킨 UI 준비 중입니다. 잠시 뒤 다시 눌러 주세요.');
-  }
-  function syncSkinsCatalog() {
-    if(!catalog.plants)return;
-    skinsAPI()?.setCatalog?.(catalog,journalOrder(catalog,'Produce',Object.keys(catalog.plants),true));
-  }
-  page.addEventListener('snail-with-skins:config-change',syncSkinsControl);
   let panel, content, footer, iconBar, icon, cropIcon, forecastIcon, cropPanel, cropContent, cropFooter, shadow, paintTimer=null, cropRevision=0;
   const pendingBuy=new Set(),checkedShopKeys=new Set(),missingPrices=new Set();let drainTimer=null,draining=false,readyGeneration=-1;
   const pendingFeed=new Map(),feedStates=new Map();let feedTimer=null,lastFeedAt=0;
@@ -1505,7 +1481,7 @@
     }
     if(status===message)return;
     status = message; log.unshift(`${new Date().toLocaleTimeString('ko-KR')}  ${message}`); log.length = Math.min(log.length,50);
-    if (footer) footer.textContent = message;
+    if (footer) updateStatus();
   }
   let teamRevision=0;
   const game = new GameLink(page,(message,event) => {
@@ -1579,7 +1555,7 @@
         }
       }
       catalogETag=String(response.responseHeaders||'').match(/^etag:\s*(.+)$/im)?.[1]?.trim()||'';
-      GM_setValue(CATALOG_KEY,{at:catalogAt,etag:catalogETag,scriptVersion:VERSION,data:catalogSource});syncEggs();syncSkinsCatalog();observeFeed();schedulePaint();
+      GM_setValue(CATALOG_KEY,{at:catalogAt,etag:catalogETag,scriptVersion:VERSION,data:catalogSource});syncEggs();observeFeed();schedulePaint();
     } catch (error) { catalogRetryAt=Date.now()+60000;report(error.message); }
   }
   function loadLive() {
@@ -2515,6 +2491,73 @@
     for (const child of children.flat()) if (child != null) node.append(child);
     return node;
   }
+  // Navigation symbols only. All game entities continue to use catalog sprites.
+  const uiPaths={
+    close:'M6 6l12 12M6 18 18 6',right:'m9 5 7 7-7 7',left:'m15 5-7 7 7 7',down:'m5 9 7 7 7-7',up:'m5 15 7-7 7 7',
+    gear:'M10 2h4l.6 2.5L17 6l2.6-.7 2 3.4-1.9 1.9v2.8l1.9 1.9-2 3.4L17 18l-2.4 1.5L14 22h-4l-.6-2.5L7 18l-2.6.7-2-3.4 1.9-1.9v-2.8L2.4 8.7l2-3.4L7 6l2.4-1.5Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
+    cart:'M2 3h2.5L7 15a1 1 0 0 0 1 1h10M5.5 6.5H22l-2.5 7H7M10 20a1.1 1.1 0 1 1-2.2 0 1.1 1.1 0 1 1 2.2 0M19 20a1.1 1.1 0 1 1-2.2 0 1.1 1.1 0 0 1 2.2 0',
+    egg:'M12 2C8.5 2 5 10 5 14a7 7 0 1 0 14 0C19 10 15.5 2 12 2ZM8.5 13q.1-2 1.7-4',
+    hatch:'M3 12l5 3 4-4 4 4 5-3a9 9 0 0 1-18 0ZM6 10a6 6 0 1 1 12 0M9.5 7.7v.5m5-.5v.5M11.5 9h1',
+    paw:'M12 10.5c-2.6 0-7 4.7-7 7.4C5 22.5 10 20 12 20s7 2.5 7-2.1c0-2.7-4.4-7.4-7-7.4ZM5.6 10c.8 3.1-2.6 3.8-3.5.7C1.4 7.8 4.8 7 5.6 10ZM10.5 5.4c.7 3.6-3.2 4.2-3.8.7C6 2.6 9.8 2 10.5 5.4ZM13.5 5.4c-.7 3.6 3.2 4.2 3.8.7.7-3.5-3.1-4.1-3.8-.7ZM18.4 10c-.8 3.1 2.6 3.8 3.5.7.7-2.9-2.7-3.7-3.5-.7Z',
+    bowl:'M2 12h20q-1 6-6 8H8q-5-2-6-8ZM4 12a4 4 0 0 1 4-5q4-6 8 0a4 4 0 0 1 4 5M9 9h.3M14 8h.3',
+    flask:'M8 3h8m-6 0v6l-6 9q-1 3 2 3h12q3 0 2-3l-6-9V3M7 14q2-2 5 0t5 0m-6 3h.2M19 5h3m-1.5-1.5v3',
+    leaf:'M12 21v-6C12 8 3 9 3 9s0 8 9 7ZM12 13C12 4 21 4 21 4s0 9-9 9Zm-5 8h10',
+    spark:'M10 4q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6M4 3v3M2.5 4.5h3',
+    pot:'M4 10h16v3H4zM6 13l2 8h8l2-8M12 10Q6 10 6 4q6 0 6 6 0-7 6-7 0 6-6 7Z',
+    jar:'M6 3h12v3H6zM8 6v2q-3 1-3 4v7q0 2 2 2h10q2 0 2-2v-7q0-3-3-4V6M5 12h14M5 17h14',
+    basket:'M2 10h20l-3 10H5ZM6 10l4-7m8 7-4-7M9 14v2m6-2v2',
+    lock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 5v2',
+    sky:'M7 19a4 4 0 0 1 0-8 6 6 0 0 1 11 1 3.5 3.5 0 1 1 0 7ZM4 8a4 4 0 0 1 7-3M6 2v1m-5 2 1 1m12-4-1 1',
+    key:'M2 5h20v14H2zM6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8',
+    chair:'M6 14V5q0-2 2-2h8q2 0 2 2v9M3 14h18v3H3zM6 17v4m12-4v4M10 6v5m4-5v5',
+    book:'M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15',
+    star:'M12 2l3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5 1.2-7-5-5 7-1Z',
+    tools:'M3 5h3m4 0h11M3 12h11m4 0h3M3 19h4m4 0h10M6 3h4v4H6zM14 10h4v4h-4zM7 17h4v4H7z',
+    clock:'M12 3a9 9 0 1 0 .01 0M12 7v5l3 2',
+    moon:'M20 15.5A9 9 0 0 1 9 3a9.5 9.5 0 1 0 11 12.5ZM17 3v6m-3-3h6',
+    bolt:'M14 2 4 14h7l-1 8 10-12h-7Z',
+    color:'M12 3a9 9 0 1 0 0 18c3 0 2-2.5 2-4s1-2 3-2c6 0 5-12-5-12ZM7 12h.4M9 8h.4M14 7h.4M17 10h.4',
+    size:'m3 16 13-13 5 5-13 13zM7 12l2 2m2-6 2 2m2-6 2 2',
+    snail:'M3 18.5h13a5 5 0 0 0 5-5v-3a2.5 2.5 0 0 0-5 0V13a2.5 2.5 0 0 1-2.5 2.5H3a1.5 1.5 0 0 0 0 3ZM5 15.5a6.2 6.2 0 1 1 9-1M9 11a1.5 1.5 0 0 1 2.4 1.3c0 3-5.6 2.6-5.6-1.6a4.5 4.5 0 0 1 6.8-3.8M17 8l-1-3m4 3 2-3'
+  };
+  function uiIcon(id,size=18){
+    const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+    for(const [key,value] of Object.entries({width:size,height:size,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'ui-icon'}))svg.setAttribute(key,value);
+    path.setAttribute('d',uiPaths[id]);svg.append(path);return svg;
+  }
+  function iconButton(name,label,fn,cls=''){
+    return el('button',{type:'button',class:cls,title:label,ariaLabel:label,onclick:fn},uiIcon(name));
+  }
+  function updateStatus(){
+    if(footer.textContent!==status)footer.textContent=status;
+    footer.hidden=view==='home'&&['게임 연결됨','게임 연결 대기'].includes(status);
+  }
+  function layoutHome(){
+    const rows=[...content.children];
+    const glyphs=[['cart','egg','hatch','paw','bowl','flask'],['leaf','spark','pot','jar','basket','lock'],['sky','key','chair','book','star']];
+    rows.forEach((node,index)=>{
+      const link=node.querySelector('.menu-link'),label=link.textContent;
+      // Retain the original accessible names for existing keyboard/assistive shortcuts.
+      const split=label.indexOf(' ');
+      link.setAttribute('aria-label',label);
+      link.replaceChildren(uiIcon(glyphs[homePage][index]),el('span',{hidden:true,text:label.slice(0,split+1)}),label.slice(split+1).trimStart());
+    });
+    const jump=n=>{homePage=(n+3)%3;refresh(true);};
+    const rail=el('nav',{class:'rail',ariaLabel:'메뉴 선택'});
+    ['상점·펫','작물','도구'].forEach((name,i)=>{
+      const tab=el('button',{type:'button',onclick:()=>jump(i)},uiIcon(['paw','leaf','tools'][i],19),name);
+      tab.setAttribute('aria-pressed',String(i===homePage));rail.append(tab);
+    });
+    rail.append(el('div',{class:'menu-pages'},iconButton('left','이전 메뉴 페이지',()=>jump(homePage-1)),
+      el('span',{text:(homePage+1)+' / 3'}),iconButton('right','다음 메뉴 페이지',()=>jump(homePage+1))));
+    const rooms=el('nav',{class:'rooms',ariaLabel:'방 이동'},settings.rooms.map(({name,room})=>{
+      const link=el('a',{text:name,href:'https://magicgarden.gg/r/'+room,title:name+' · '+room+' 방으로 이동'});
+      if(location.pathname.toLowerCase()==='/r/'+room.toLowerCase())link.setAttribute('aria-current','page');
+      return link;
+    }));
+    content.replaceChildren(el('div',{class:'home-grid'},rail,el('div',{class:'menu-list'},rows)),el('div',{class:'menu-bottom'},rooms));
+    content.lastChild.prepend(panel.querySelector('.connection'));
+  }
   const button = (text,onclick,cls='') => el('button',{ type:'button',text,onclick,class:cls });
   function switchFor(value,change,label) {
     return el('label',{ class:'switch',title:label },el('input',{ type:'checkbox',checked:value,ariaLabel:label,
@@ -2586,8 +2629,8 @@
     if (!content) return;
     if(cropPanel && !cropPanel.hidden){renderCropManager();placeWindow(cropPanel,cropPanelPosition);}
     if(panel.hidden)return;
-    syncSkinsControl();
-    const connection=shadow.querySelector('.connection'),label=game.root?'● 연결됨':'○ 연결 대기';
+    const connection=panel.querySelector('.connection'),label=game.root?'연결됨':'연결 대기';
+    connection.classList.toggle('online',!!game.root);
     if(connection.textContent!==label)connection.textContent=label;
     shadow.querySelector('.stop').hidden=!running;
     if(view==='recommendations'&&!force&&content.querySelector('.mod-list'))return;
@@ -2603,6 +2646,7 @@
     if (!force && (dragEgg || (content.contains(shadow.activeElement) && shadow.activeElement?.matches('input:not([type=checkbox]),select')))) return;
     const inventoryView=view==='preserve'||view==='locks'?inventoryOverview():null;
     if(unchangedView(force,inventoryView))return;
+    panel.querySelector('.subhead').append(panel.querySelector('.connection'));
     content.replaceChildren();
     panel.classList.toggle('home',view==='home');
     const names={ home:'내 정원',buy:'상점 구매',plant:'알 심기',hatch:'알 부화',sell:'펫 판매',feed:'펫 먹이',growth:'펫 성장',pot:'화분 담기',preserve:'작물 보존',cleanse:'변이 지우기',locks:'인벤토리 잠금',decor:'장식 회수',hotkeys:'단축키',recommendations:'추천 기능',settings:'설정' };
@@ -2629,15 +2673,8 @@
         el('div',{class:'menu-row'},button('🪑 장식 회수',()=>go('decor'),'menu-link'),button('회수',()=>void pickupDecor('standing'),'pill')),
         el('div',{class:'menu-row'},el('button',{type:'button',text:'📖 도감 보상',class:'menu-link',disabled:!!running,onclick:claimJournalRewards}),
           el('button',{type:'button',text:'수령',class:'pill',disabled:!!running,onclick:claimJournalRewards})),
-        el('div',{class:'menu-row'},button('📷 숨기기',openSkins,'menu-link'),switchFor(!!skinsAPI()?.getConfig?.().enabled,setSkinsEnabled,'스킨·숨기기 전체 적용')),
         el('div',{class:'menu-row'},button('👍 추천 기능',()=>go('recommendations'),'menu-link'),button('확인',()=>go('recommendations'),'pill')));
-      const previous=button('◀',()=>{homePage=(homePage+2)%3;refresh(true);});previous.setAttribute('aria-label','이전 메뉴 페이지');
-      const next=button('▶',()=>{homePage=(homePage+1)%3;refresh(true);});next.setAttribute('aria-label','다음 메뉴 페이지');
-      content.append(el('nav',{class:'menu-pages',ariaLabel:'메뉴 페이지 전환'},previous,el('span',{text:`${homePage+1} / 3`}),next),
-        el('div',{class:'menu-bottom'},button('⚙️  설정',()=>go('settings'),'menu-link'),
-          el('nav',{class:'rooms',ariaLabel:'방 이동'},...settings.rooms.map(({name,room})=>
-            el('a',{text:name,href:`https://magicgarden.gg/r/${room}`,title:`${room} 방으로 이동`})))));
-      syncSkinsControl();
+      layoutHome();
     } else {
       if (view==='buy') renderBuy();
       if (view==='plant') renderPlant();
@@ -2654,7 +2691,7 @@
       if (view==='cleanse') renderCleanse();
       if (view==='settings') renderSettings();
     }
-    if(footer.textContent!==status)footer.textContent=status;
+    updateStatus();
     placePanel();
   }
   const SHOP_BADGES={Seed:['Seed Shop','#97c786'],Tool:['Tool Shop','#c7bb9d'],Rain:['Rain','#87bfee'],Snow:['Snow','#b0dbe6'],Thunder:['Thunderstorm','#e3cc78'],Dawn:['Dawn','#eea7bc'],Amber:['Amber Moon','#e4b16e'],Spooky:['Spooky Shop','#c3a1e9'],Apology:['Apology Shop','#9fcac6']};
@@ -2745,7 +2782,8 @@
     const root=el('section',{class:'forecast',ariaLabel:'일기 예보'});
     const hero=el('div',{class:'wx-hero'}),phase=el('span',{class:'wx-phase'}),time=el('strong',{class:'wx-time'});
     const ring=el('div',{class:'wx-ring'}),name=el('strong',{class:'wx-name'}),when=el('span',{class:'wx-when'});
-    hero.append(el('div',{class:'wx-count'},phase,time),el('div',{class:'wx-orbit'},ring),el('div',{class:'wx-caption'},name,when));
+    const schedule=el('span'),shortTime=ms=>new Date(ms+WX_KST).toISOString().slice(11,16);
+    hero.append(el('div',{class:'wx-orbit'},ring),el('div',{class:'wx-count'},el('div',{class:'wx-caption'},name,phase),time,when));
     root.append(hero);
     function strip(label,kind,hint) {
       const detail=el('span',{class:'wx-detail',text:hint});
@@ -2753,7 +2791,12 @@
       root.append(el('div',{class:'wx-heading'},el('strong',{text:label}),detail),grid);
       let selected=null,items=[];
       function describe(now) {
-        const event=selected?.event;
+        const event=(selected||(kind==='hydro'?items[0]:null))?.event;
+        if(kind==='hydro'){
+          const label=event?weatherClock(event.start,now)+' 시작 · '+shortTime(event.end)+' 종료':'예정된 날씨 없음';
+          if(schedule.textContent!==label)schedule.textContent=label;
+          grid.firstElementChild?.classList.toggle('wx-first',!selected);
+        }
         const text=event?WX_ICONS[event.id][0]+' · '+(kind==='lunar'?weatherClock(event.start,now):weatherDuration(event.start-now)+' 후'):(items.length?hint:'예정된 날씨 없음');
         if(detail.textContent!==text)detail.textContent=text;
       }
@@ -2779,6 +2822,7 @@
         for(let i=items.length;i<events.length;i++){
           const event=events[i];
           const node=el('button',{type:'button',class:'wx-cell',ariaLabel:eventLabel(event,now)},weatherIcon(event.id));
+          if(kind==='lunar')node.append(el('span',{text:shortTime(event.start)}));
           node.dataset.weather=event.id;node.dataset.start=event.start;
           const item={node,event};
           node.addEventListener('pointerenter',e=>{if(e.pointerType!=='touch')highlight(item);});
@@ -2793,9 +2837,9 @@
       }
       return {fill,describe,relabel};
     }
-    const lunar=strip('다음 Dawn · Amber','lunar','시작 시각 · 한국 시간');
+    const lunar=strip('다음 Dawn · Amber','lunar','한국 시간');
     const hydro=strip('눈 · 비 · 천둥','hydro','시작까지 남은 시간');
-    root.append(el('small',{class:'wx-hint',text:'아이콘에 마우스를 올리거나 눌러 보세요.'}));
+    root.append(el('small',{class:'wx-hint'},uiIcon('clock',14),schedule));
     forecastContent.replaceChildren(root);
     let timer=null,snapshot=null,last=0,heroId='',start=0;
     function tick() {
@@ -2822,8 +2866,9 @@
       if(time.textContent!==display)time.textContent=display;
       if(active)ring.style.setProperty('--wx-progress',(remaining/(event.end-event.start)*100).toFixed(2)+'%');
       const newDay=last!==0 && Math.floor((last+WX_KST)/WX_DAY)!==Math.floor((now+WX_KST)/WX_DAY);
-      if(start!==event.start||newDay){
-        start=event.start;when.textContent=weatherClock(start,now)+' 시작';
+      if(start!==event.start||newDay||when.dataset.active!==String(active)){
+        start=event.start;when.dataset.active=String(active);
+        when.textContent=active?weatherClock(start,now)+' 시작 · '+shortTime(event.end)+' 종료':weatherClock(start,now)+' 시작';
       }
       if(newDay){lunar.relabel(now);hydro.relabel(now);}
       hydro.describe(now);
@@ -2941,28 +2986,26 @@
     if(!cropManagerUI?.root.isConnected) {
       const root=el('div',{class:'crop-manager'}),stats=el('div',{class:'crop-stats'}),total=el('div',{class:'crop-total'}),notice=el('div',{class:'crop-info'});
       const crops=el('details',{class:'shop-category',open:options.cropsOpen}),goals=el('details',{class:'shop-category',open:options.goalsOpen});
-      const cropSummary=el('span',{text:'대상 작물'}),choices=el('div');
+      const cropSummary=el('span',{class:'crop-aside'}),goalSummary=el('span',{class:'crop-aside'}),choices=el('div');
       const sortButtons=[['asc','오름차순'],['desc','내림차순']].map(([direction,label])=>[direction,button(label,()=>{
         settings.cropManager.sortDirection=direction;save();renderCropManager();
       })]);
       const bulk=el('div',{class:'pot-actions'},
         button('모두 선택',()=>{for(const id of cropManagerUI.availableIds)settings.cropManager.selected[id]=true;save();renderCropManager();}),
         button('모두 해제',()=>{settings.cropManager.selected={};save();renderCropManager();}));
-      crops.append(el('summary',{},cropSummary),el('div',{class:'category-body'},
+      crops.append(el('summary',{},uiIcon('pot',16),'대상 작물',cropSummary,uiIcon('down',13)),el('div',{class:'category-body'},
         el('div',{class:'pot-actions',role:'group',ariaLabel:'대상 작물 도감 순서'},sortButtons.map(([,control])=>control)),bulk,choices));
-      goals.append(el('summary',{text:'완료 조건'}));
+      goals.append(el('summary',{},uiIcon('tools',16),'완료 조건 설정',goalSummary,uiIcon('down',13)));
       for(const [key,details] of [['cropsOpen',crops],['goalsOpen',goals]])details.addEventListener('toggle',()=>{if(!details.isConnected)return;settings.cropManager[key]=details.open;save();placeWindow(cropPanel,cropPanelPosition);});
       const conditions=el('div',{class:'category-body'}),checks=new Map();
       const protection=switchFor(options.protectHarvest,value=>{
         settings.cropManager.protectHarvest=value;
         report(`수확 보호 ${value?'On':'Off'}`);
       },'미완료 열매 수확 보호');
-      conditions.append(row('미완료 열매 수확 보호',protection,'대상 작물에 적용됩니다.'));
       const harvestPreserved=switchFor(options.harvestPreserved,value=>{
         settings.cropManager.harvestPreserved=value;
         report(`보존된 작물 수확 ${value?'On':'Off'}`);
       },'보존된 작물 수확');
-      conditions.append(row('보존된 작물 수확',harvestPreserved,'끄면 대상 작물의 보존 열매는 직접 수확과 일괄 수확에서 제외됩니다.'));
       for(const [name,ids] of [['색 변이',['Rainbow','Gold']],['기상',['Thundercharged','Thunderstruck','Wet','Chilled','Frozen']],['달 변이',['Ambercharged','Ambershine','Dawncharged','Dawnlit']]]) {
         const group=el('div',{class:'goal-options'});
         for(const id of ids) {
@@ -2977,12 +3020,15 @@
         const value=e.target.valueAsNumber;if(Number.isInteger(value)&&value>=50&&value<=100){settings.cropManager.minSize=value;save();renderCropManager();}else{e.target.value=settings.cropManager.minSize;report('완료 크기는 50~100 정수로 입력하세요.');}
       }});
       conditions.append(el('div',{class:'goal-row'},el('small',{text:'크기'}),el('div',{class:'goal-options'},el('label',{},sizeCheck,monitorIcon('size100','크기')),size,'이상')),
-        el('small',{text:'같은 줄은 하나만 충족해도 됩니다. 켜 둔 줄은 모두 충족해야 완료입니다. 선택된 목표가 모든 대상 열매에 적용되면 초록색으로 표시합니다.'}));goals.append(conditions);
+        el('small',{text:'각 줄에서 하나씩, 켜 둔 줄을 모두 충족하면 완료됩니다. 세정 필요는 강화로 해결할 수 없는 열매 수입니다. 보존된 열매는 세정에서 제외됩니다.'}));goals.append(conditions);
       const harvest=button('완료 작물 모두 수확',harvestCompletedCrops,'primary');
       const stop=el('div',{class:'pot-actions',hidden:true},button('작물 수확 중지',stopCurrentJob,'crop-stop'));
-      root.append(el('div',{class:'pot-actions'},harvest),stats,total,notice,crops,goals,
-        el('small',{text:'❌ 조건 미달 · 🫧 강화로 해결할 수 없어 세정제가 필요한 열매(보존 열매 제외).'}),stop);
-      cropContent.append(root);cropManagerUI={root,stats,total,notice,crops,goals,cropSummary,choices,sortButtons,checks,size,protection,harvestPreserved,harvest,stop,choiceSignature:'',resultSignature:''};
+      harvest.prepend(uiIcon('basket',16));
+      const switches=el('div',{class:'harvest-switches'},row('미완료 열매 수확 보호',protection),row('보존된 작물 수확',harvestPreserved));
+      switches.firstChild.title='대상 작물에 적용됩니다.';
+      switches.lastChild.title='끄면 대상 작물의 보존 열매는 직접 수확과 일괄 수확에서 제외됩니다.';
+      root.append(el('div',{class:'harvest-overview'},total,harvest),notice,stop,stats,crops,goals,switches);
+      cropContent.append(root);cropManagerUI={root,stats,total,notice,crops,goals,cropSummary,goalSummary,choices,sortButtons,checks,size,protection,harvestPreserved,harvest,stop,choiceSignature:'',resultSignature:''};
     }
     const ui=cropManagerUI;
     ui.harvest.disabled=!!running;
@@ -3012,32 +3058,48 @@
     }
     for(const [id,input] of ui.cropChecks)input.checked=!!options.selected[id];
     const selectedCount=ids.filter(id=>options.selected[id]).length;
-    ui.cropSummary.textContent=`대상 작물 · ${selectedCount}종`;
+    ui.cropSummary.textContent=selectedCount+'종';
     const scanKey=JSON.stringify([cropRevision,!!data,options.selected,options.conditions,options.minSize]);
     if(ui.scanKey!==scanKey){ui.scanKey=scanKey;ui.snapshot=fruitMonitorSnapshot(data,options.selected,game.serverNow()??Date.now(),options.conditions,options.minSize);}
     const snapshot=ui.snapshot,c=snapshot.counts,plan=fruitMonitorCardPlan(options.conditions);
-    const resultSignature=JSON.stringify([c,snapshot.ready,snapshot.unknownTiles,plan,options.conditions,options.minSize]);
+    const resultSignature=JSON.stringify([ui.availableSignature,c,snapshot.ready,snapshot.unknownTiles,plan,options.conditions,options.minSize]);
     if(ui.resultSignature===resultSignature)return;ui.resultSignature=resultSignature;
-    ui.total.replaceChildren(el('span',{text:'대상 열매'}),el('b',{text:snapshot.ready?`${c.total}개`:'—'}));
-    ui.notice.textContent=!snapshot.ready?'밭 정보 동기화 대기':`${c.basic}개 완료 · 최상위 ${c.advanced}개 · 보존 ${c.preserved}개${c.unknown||snapshot.unknownTiles.length?` · 확인 필요 ${c.unknown}개 / ${snapshot.unknownTiles.length}칸`:''}`;
-    const metric=(ids,count,label,status=false,selected=true)=>{
-      const node=el('div',{class:`crop-metric ${fruitMetricState(snapshot,count,status,selected)}`,title:label,ariaLabel:`${label} ${count}개`},el('div',{class:'metric-icons'},ids.map(id=>monitorIcon(id,FRUIT_MUTATION_NAMES[id] || label))),el('b',{text:`${count}개`}),el('small',{text:label}));return node;
-    };
-    const lines=[];
-    if(plan.color.length||plan.size) {
-      const line=el('div',{class:'crop-metrics'});
-      if(plan.color.length)line.append(metric(plan.color,c.colorSatisfied,'색 충족'),metric(['missing'],c.colorMissing,'색 미달',true));
-      if(plan.size)line.append(metric(['size100'],c.sizeSatisfied,`크기 ${options.minSize} 이상`),metric(['missing'],c.sizeMissing,'크기 미달',true));
-      line.style.gridTemplateColumns=`repeat(${line.childElementCount},minmax(0,1fr))`;lines.push(line);
+    const show=n=>snapshot.ready?String(n):'—';
+    ui.total.replaceChildren(el('small',{text:'완료 열매'}),el('strong',{text:show(c.basic)}),' / '+show(c.total)+'개');
+    ui.notice.replaceChildren();
+    if(!snapshot.ready)ui.notice.textContent='밭 정보 동기화 대기';
+    else{
+      ui.notice.append(el('span',{class:'completion-label',text:c.basic+'개 완료'}),uiIcon('star',14),'최상위 '+c.advanced+'개',el('i'),uiIcon('jar',14),'보존 '+c.preserved+'개');
+      if(c.unknown||snapshot.unknownTiles.length)ui.notice.append(el('span',{class:'unknown',text:'확인 필요 '+c.unknown+'개 / '+snapshot.unknownTiles.length+'칸'}));
     }
-    for(const [ids,missing,cleanser,name] of [[plan.weather,c.thunderMissing,c.thunderCleanser,'기상'],[plan.lunar,c.lunarMissing,c.lunarCleanser,'달']]) {
-      if(!ids.length)continue;
-      const line=el('div',{class:'crop-metrics'});
-      for(const id of ids)line.append(metric([id],c.mutationCounts[id],FRUIT_MUTATION_NAMES[id],false,!!options.conditions[id]));
-      line.append(metric(['missing'],missing,`${name} 미달`,true),metric([name==='기상'?'HydroCleanser':'LunarCleanser'],cleanser,`${name} 세정 필요`,true));
-      line.style.gridTemplateColumns=`repeat(${line.childElementCount===6?3:Math.min(4,line.childElementCount)},minmax(0,1fr))`;lines.push(line);
+    const expanded=new Set([...ui.stats.querySelectorAll('details[open]')].map(node=>node.dataset.group));
+    const lines=[],cell=(n,cls)=>el('span',{class:'crop-metric '+(n?cls:'muted'),text:n==null?'—':show(n)});
+    function condition(group,label,ids,ok,missing,cleanser,tool){
+      if(!ids.length)return;
+      const details=el('details',{open:expanded.has(group)}),breakdown=el('div',{class:'crop-breakdown'});
+      details.dataset.group=group;
+      const summary=el('summary',{class:'metric-line'},el('span',{},uiIcon(group,16),label),
+        cell(ok,fruitMetricState(snapshot,ok)),cell(missing,'missing'),cell(cleanser,'cleanse'),uiIcon('down',13));
+      summary.setAttribute('aria-label',label+' 충족 '+show(ok)+'개, 미달 '+show(missing)+'개'+(tool?', 세정 필요 '+show(cleanser)+'개':''));
+      for(const id of ids){
+        const count=id==='size100'?ok:c.mutationCounts[id],name=FRUIT_MUTATION_NAMES[id]||label;
+        const metric=el('span',{class:'crop-metric '+fruitMetricState(snapshot,count,false,!!options.conditions[id]),title:name},
+          monitorIcon(id,name),el('b',{text:show(count)+'개'}));
+        metric.setAttribute('aria-label',name+' '+show(count)+'개');breakdown.append(metric);
+      }
+      if(tool)breakdown.append(el('span',{class:'crop-metric',title:'세정 필요'},monitorIcon(tool,title('Tool',tool)),show(cleanser)+'개'));
+      details.append(summary,breakdown);
+      details.addEventListener('toggle',()=>{if(details.isConnected)placeWindow(cropPanel,cropPanelPosition);});
+      lines.push(details);
     }
-    if(!lines.length)lines.push(el('p',{text:'완료 조건을 하나 이상 선택하세요.'}));ui.stats.replaceChildren(...lines);
+    condition('color','색 변이',plan.color,c.colorSatisfied,c.colorMissing);
+    if(plan.size)condition('size','크기 '+options.minSize+' 이상',['size100'],c.sizeSatisfied,c.sizeMissing);
+    condition('bolt','기상 변이',plan.weather,c.thunderSatisfied,c.thunderMissing,c.thunderCleanser,'HydroCleanser');
+    condition('moon','달 변이',plan.lunar,c.lunarSatisfied,c.lunarMissing,c.lunarCleanser,'LunarCleanser');
+    ui.goalSummary.textContent=lines.length+'개 적용';
+    const heading=el('div',{class:'metric-line metric-head'},['완료 조건','충족','미달','세정 필요',''].map(text=>el('span',{text})));
+    if(lines.length)ui.stats.replaceChildren(heading,...lines);
+    else ui.stats.replaceChildren(el('p',{text:'완료 조건을 하나 이상 선택하세요.'}));
   }
   function setLauncher(kind,visible) {
     if(kind==='forecast')settings.forecastIconVisible=visible;
@@ -3466,7 +3528,7 @@
     }
     // Shield shadow inputs before the game's number-row and movement listeners.
     // Leave native editing, IME composition, Tab and clipboard defaults intact.
-    const inside=event.target===shadow?.host||event.target?.id==='snail-with-skins';
+    const inside=event.target===shadow?.host;
     if(!inside&&!capture&&(!down||!settings.hotkeys.length||!KEY_CODE.test(code)))return;
     const target=event.composedPath()[0];
     if(target?.isContentEditable||target?.closest?.('input,textarea,select,[role="textbox"],[role="combobox"]')){
@@ -3589,21 +3651,24 @@
       }
       content.append(row(`바로가기 ${index+1}`,fields));
     });
-    content.append(el('h3',{text:'펫 프리셋'}));
     const teams=teamSnapshot();
-    for (const [key,name] of [['hatch','부화 프리셋'],['sell','판매 프리셋'],['restore','종료 후 복구']]) {
+    function addPreset(key,name) {
       const opts=teamOptions(key,teams),node=select(settings.teams[key],opts,v=>{settings.teams[key]=v;syncTeamControls();},name);
       node.dataset.preset=key;node.dataset.options=JSON.stringify(opts);content.append(row(name,node));
     }
+    content.append(el('h3',{text:'공통 프리셋'}));
+    addPreset('restore','종료 후 복구');
+    content.append(el('small',{text:'현재 프리셋은 실행 직전의 게임 펫 팀입니다. 복구도 게임 팀 변경 기능을 사용합니다.'}));
+    content.append(el('h3',{text:'펫 프리셋'}));
+    addPreset('hatch','부화 프리셋');
+    addPreset('sell','판매 프리셋');
     content.append(el('h3',{text:'작물 프리셋'}));
-    for(const [key,name] of [['cropHarvest','작물 수확 프리셋'],['cropSell','작물 판매 프리셋']]) {
-      const opts=teamOptions(key,teams),node=select(settings.teams[key],opts,value=>{settings.teams[key]=value;syncTeamControls();},name);
-      node.dataset.preset=key;node.dataset.options=JSON.stringify(opts);content.append(row(name,node));
-    }
+    addPreset('cropHarvest','작물 수확 프리셋');
+    addPreset('cropSell','작물 판매 프리셋');
     content.append(el('small',{class:'team-status'}),button('팀 목록 새로고침',()=>void refreshNativeTeams()));
     content.append(renderManualTeams());
     syncTeamControls();
-    content.append(el('small',{text:'현재 프리셋은 실행 직전의 게임 펫 팀입니다. 복구도 게임 팀 변경 기능을 사용합니다.'}),el('h3',{text:'설정 백업'}));
+    content.append(el('h3',{text:'설정 백업'}));
     content.append(button('모든 설정 파일로 저장',exportSettings,'primary'),el('small',{text:'웹후크 주소, On/Off 상태와 아이콘 위치도 파일에 포함됩니다.'}));
     const input=el('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:async e=>{
       const picker=e.currentTarget,file=picker.files?.[0];if(!file)return;
@@ -3760,102 +3825,169 @@
   function mount() {
     const host=el('div',{id:'snail-in-cherry'});document.documentElement.append(host);shadow=host.attachShadow({mode:'open'});
     const style=el('style',{text:`
-      :host{all:initial;color-scheme:dark;font:12px/1.45 system-ui,-apple-system,"Malgun Gothic",sans-serif;color:#e5e8e9}
-      *{box-sizing:border-box}[hidden]{display:none!important}button,input,select{font:inherit;color:inherit}button{cursor:pointer;border:1px solid #ffffff24;background:#ffffff07;border-radius:5px;padding:5px 8px;transition:background .12s}button:hover{background:#ffffff13;border-color:#ffffff40}button:disabled{opacity:.4;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #6caf84;outline-offset:2px}
-      .icon-bar{position:fixed;display:flex;gap:0;z-index:2147483644;touch-action:none;user-select:none}
-      .icon{flex:none;width:var(--icon-size);height:var(--icon-size);padding:0;border-radius:50%;background:#293229ed;color:#fff;font-size:min(24px,calc(var(--icon-size)*.6));box-shadow:0 5px 18px #0005;touch-action:none;cursor:grab}
-      .panel,.crop-window,.forecast-window{position:fixed;right:76px;top:68px;width:340px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);display:flex;flex-direction:column;background:linear-gradient(135deg,#242821f5,#22262ef5);backdrop-filter:blur(16px);border:1px solid #ffffff1c;border-radius:8px;box-shadow:0 14px 40px #0005;z-index:2147483645;overflow:hidden}.panel.home{width:224px}
-      header{padding:9px 10px 0;flex:none;cursor:move;touch-action:none;user-select:none}.brand{display:flex;align-items:center;justify-content:space-between;gap:8px}.brand strong{font-size:13px;font-weight:650;flex:1;padding:5px 0;letter-spacing:-.2px}.brand button{font-size:17px;line-height:1;width:25px;height:25px;padding:0;color:#c7cccd;cursor:pointer}.badges{display:flex;align-items:center;gap:7px;margin:6px 0 8px}.badges span{font-size:11px;border:1px solid #4b8562;background:#32544044;border-radius:5px;padding:2px 6px;color:#e0eee5}.subhead{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid #ffffff16;cursor:default}.page-name{flex:1;font-size:12px;color:#aeb8b4}.home .subhead{padding:0;border-top:0}.home .page-name{display:none}.back{font-size:11px;padding:4px 8px}.stop{font-size:11px;color:#f0c8c2;border-color:#8c635f;margin:6px 10px;align-self:flex-end;flex:none}
-      .body{padding:0 10px 9px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ffffff28 transparent;min-height:0}.home .body{padding:4px 10px 8px;border-top:1px solid #ffffff16}.menu-row{display:flex;align-items:center;min-height:34px;gap:8px}.menu-link{flex:1;text-align:left;background:none;border:0;font-weight:500;padding:6px 0;border-radius:4px}.menu-link:hover{background:#ffffff06}.pill{font-size:12px;min-width:43px;padding:4px 7px;border:1px solid #ffffff25;background:#ffffff06}
-      .row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #ffffff0d}.grow{flex:1;min-width:0}.label{font-weight:500;overflow-wrap:anywhere}small{display:block;font-size:11px;color:#97a39f;line-height:1.4;margin-top:2px}p{font-size:12px;color:#b1bab7;margin:7px 0 9px}h3{font-size:12px;color:#b7c9bf;margin:12px 0 4px;font-weight:600}h2{font-size:17px;margin-top:0}
+      :host{all:initial;color-scheme:dark;--bg:#181b20;--bar:#111419;--ink:#f0f3fa;--muted:#a7b2c3;--line:#30353e;--blue:#9ab8f0;--accent:#3d64c2;--soft:#273c5e;--green:#64d7af;--amber:#f8bc79;--slot:#222730;
+        color:var(--ink);font:500 12px/1.4 "Segoe UI","Noto Sans KR","Malgun Gothic",sans-serif;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+      *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#424c5c transparent}
+      [hidden]{display:none!important}
+      button,input,select{font:inherit;letter-spacing:inherit;color:inherit;accent-color:var(--blue)}
+      button{cursor:pointer;border:1px solid #364150;background:var(--slot);border-radius:5px;padding:5px 8px;transition:background .13s,color .13s}
+      button:hover{background:#2b3544;border-color:#536788}button:disabled{opacity:.45;cursor:default}
+      :focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+      .ui-icon{display:block;flex:none;pointer-events:none}
+      .icon-bar{position:fixed;display:flex;z-index:2147483644;touch-action:none;user-select:none}
+      .icon{display:grid;place-items:center;flex:none;width:var(--icon-size);height:var(--icon-size);padding:0;border-radius:50%;background:var(--bar);color:var(--blue);box-shadow:0 4px 12px #0005;touch-action:none;cursor:grab}
+      .icon:first-child{background:var(--accent);color:white}.icon:hover{background:var(--soft)}
+      .panel,.crop-window,.forecast-window{position:fixed;right:76px;top:68px;width:340px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line);border-radius:6px;box-shadow:0 14px 32px -9px #03071270,0 3px 8px #0002;z-index:2147483645;overflow:hidden}
+      .panel.home{width:246px}
+      header{flex:none;cursor:move;touch-action:none;user-select:none}
+      .brand,.subhead,.menu-bottom,.rooms,.connection,.menu-row,.menu-link,.rail,.rail button,.menu-pages{display:flex;align-items:center}
+      .brand{height:42px;gap:8px;padding:0 9px 0 15px;background:var(--bar);border-bottom:1px solid var(--line)}
+      .panel .brand{padding:0 7px 0 11px;gap:5px;background:var(--bg)}
+      .brand>.ui-icon{color:var(--blue)}.brand strong{font-size:14px;letter-spacing:-.035em;font-weight:650}
+      .brand .title-handle{font-size:15px;font-weight:700;letter-spacing:-.045em;white-space:nowrap}
+      .brand button,.menu-link,.rail button{border:none;background:none;justify-content:center;padding:0}
+      .brand button{width:26px;height:26px;display:grid;place-items:center;color:var(--muted)}
+      .brand button:last-child{margin-left:auto}.home .brand button:last-child{margin-left:-4px}
+      .brand .settings-link{margin-left:auto}.panel:not(.home) .settings-link,.home .subhead{display:none}
+      .brand button:hover,.rooms a:hover,.rail button:hover{color:white;background:var(--slot)}
+      .version{color:var(--muted);font-size:10px;letter-spacing:0;margin-left:2px}.version:before{content:'v'}
+      .subhead{padding:7px 12px;gap:10px;cursor:default;background:var(--bar);border-bottom:1px solid var(--line)}
+      .page-name{flex:1;font-weight:650}.back{font-size:11px;padding:4px 8px}.connection{font-size:11px;color:var(--muted);gap:6px;flex:none}
+      .connection:before{content:'';width:6px;height:6px;border-radius:50%;background:var(--amber)}.connection.online:before{background:#23bb88;box-shadow:0 0 0 3px #23bb8818}
+      .stop,.crop-stop{font-size:11px;color:#ffb7b7;background:#482531;border-color:#81505c}.stop{margin:6px 10px;align-self:flex-end;flex:none}
+      .body{padding:4px 12px 10px;overflow:auto;overscroll-behavior:contain;min-height:0}
+      .home .body,.crop-window .body,.forecast-window .body{padding:0}
+      .home-grid{display:grid;grid-template-columns:49px minmax(0,1fr)}
+      .rail{flex-direction:column;gap:5px;padding:9px 4px 4px;background:var(--bar)}
+      .rail>button{width:100%;height:51px;flex-direction:column;gap:3px;color:#b2bfd4;font-size:11px;border-radius:6px;font-weight:600}
+      .rail>button[aria-pressed=true]{background:var(--accent);color:white;font-weight:700}
+      .menu-pages{margin-top:auto;justify-content:space-between;flex-wrap:wrap;width:100%;color:var(--muted)}
+      .menu-pages button{width:20px;height:20px}.menu-pages .ui-icon{width:14px}.menu-pages span{order:-1;width:100%;text-align:center;font-size:10px}
+      .menu-list{padding:3px 10px 3px 12px}.menu-row{gap:4px;min-height:36px}.menu-row+.menu-row{border-top:1px solid var(--line)}
+      .menu-link{justify-content:flex-start;text-align:left;flex:1;gap:9px;align-self:stretch;min-width:0;overflow-wrap:anywhere}
+      .menu-link svg{color:var(--muted)}.menu-link:hover,.menu-link:hover svg{color:var(--blue)}
+      .pill{font-size:11px;height:23px;min-width:40px;padding:0 6px;border:0;background:var(--soft);color:var(--blue);font-weight:600;border-radius:4px}
+      .pill:hover{background:var(--blue);color:#0a2252}.menu-row .switch{margin-right:2px}
+      .menu-bottom{justify-content:space-between;gap:6px;border-top:1px solid var(--line);padding:5px 8px 5px 12px}
+      .rooms{gap:3px;min-width:0}.rooms a{color:var(--muted);font-size:11.5px;font-weight:600;text-decoration:none;padding:4px;min-width:32px;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:5px}
+      .rooms a[aria-current]{color:var(--blue);background:var(--soft)}
+      .row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #ffffff0f}.grow{flex:1;min-width:0}.label{font-weight:500;overflow-wrap:anywhere}small,p{display:block;font-size:11px;color:var(--muted);line-height:1.45;margin:2px 0 0}p{font-size:12px;margin:7px 0 9px}h3{font-size:12px;color:var(--blue);margin:12px 0 4px;font-weight:600}h2{font-size:16px;margin-top:0}
       .manual-team-input{display:flex;gap:4px;flex:1;min-width:0}.manual-team-input input{width:0;flex:1}.manual-team-input button{flex:none;font-size:10px;padding:4px 5px}.manual-team-current{overflow-wrap:anywhere;padding:5px 0}.manual-teams .category-body>small{padding-top:5px}
-      .menu-bottom>.menu-link{width:100%;margin-top:7px;border-top:1px solid #ffffff16}.crop-window>header,.forecast-window>header{margin-bottom:8px}.crop-window .body{overflow:auto}
-      .rooms{display:flex;gap:6px;margin-top:4px}.rooms a{flex:1;text-align:center;color:#dce6df;text-decoration:none;padding:5px 0;border:1px solid #ffffff24;border-radius:4px;background:#ffffff07}.rooms a:hover{background:#ffffff13}
-      .menu-pages{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #ffffff16;margin-top:8px;padding-top:8px}.menu-pages button{padding:3px 13px}.menu-pages span{font-size:11px;color:#a7b7ad}.menu-pages button:disabled{opacity:.35;cursor:default}
-      .pot-actions{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.pot-actions button{flex:1;padding:6px 4px;white-space:nowrap}.pot-crop input{accent-color:#6caf84;flex:none;margin:0 3px}
+      .pot-actions{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.pot-actions button{flex:1;padding:6px 4px;white-space:nowrap}.pot-crop input{accent-color:var(--blue);flex:none;margin:0 3px}
       .feed-bulk{display:flex;flex-direction:column;gap:5px;margin:7px 0}.feed-bulk button{text-align:left}.room-fields{display:flex;flex-direction:column;gap:4px;width:175px;max-width:65%}.room-fields input{width:100%}
-      .forecast{--wx-green:#a5d7ae;container-type:inline-size;font-variant-numeric:tabular-nums}
-      .wx-hero{--wx-accent:#f3bf94;--wx-tint:251,167,98;display:grid;justify-items:center;gap:7px;padding:11px 8px 10px;border-radius:7px;border:1px solid #ffffff21;background:radial-gradient(ellipse at center,rgba(var(--wx-tint),.11),transparent 75%),#141a1a61}
-      .wx-hero[data-weather=Dawn]{--wx-accent:#f0b9cf;--wx-tint:243,155,194}
-      .wx-count,.wx-caption,.wx-heading{display:flex;align-items:center;gap:8px}
-      .wx-phase,.wx-when{font-size:11px;color:#b3bfbb}.wx-time{font:600 18px/22px system-ui;font-variant-numeric:tabular-nums;color:var(--wx-accent)}
-      .wx-hero[data-active=true] .wx-phase{color:var(--wx-green)}
-      .wx-orbit{display:flex;align-items:center;gap:14px;width:86%;justify-content:center}
-      .wx-orbit:before,.wx-orbit:after{content:'✦';font-size:12px;color:var(--wx-accent);flex:1;opacity:.7;text-align:right;background:linear-gradient(90deg,transparent,rgba(var(--wx-tint),.62)) left center / calc(100% - 18px) 1px no-repeat}
-      .wx-orbit:after{transform:scaleX(-1)}
-      .wx-ring{width:92px;height:92px;border-radius:50%;padding:3px;background:rgba(var(--wx-tint),.32)}
-      .wx-hero[data-active=true] .wx-ring{background:conic-gradient(var(--wx-accent) var(--wx-progress),#ffffff12 0)}
+      .forecast{container-type:inline-size}
+      .wx-hero{--wx-accent:#ffcc85;--wx-tint:255,185,94;display:flex;align-items:center;justify-content:center;gap:14px;min-height:123px;padding:8px 4px;background:radial-gradient(ellipse at 24% 52%,rgba(var(--wx-tint),.12),transparent 55%),#1c222f;border-bottom:1px solid var(--line)}
+      .wx-hero[data-weather=Dawn]{--wx-accent:#ffb4a3;--wx-tint:250,147,155}
+      .wx-caption,.wx-heading,.wx-orbit,.wx-hint{display:flex;align-items:center;gap:8px}
+      .wx-phase,.wx-when,.wx-detail{font-size:11px;color:var(--muted)}.wx-name{color:var(--wx-accent);font-size:15px}
+      .wx-time{display:block;font:600 28px/1.3 "Segoe UI",sans-serif;letter-spacing:.01em;font-variant-numeric:tabular-nums}
+      .wx-hero[data-active=true] .wx-phase{color:var(--green)}
+      .wx-orbit:before,.wx-orbit:after{content:'✦';color:var(--wx-accent);font-size:9px;margin-top:-26px}.wx-orbit:after{margin-top:26px}
+      .wx-ring{width:86px;height:86px;border-radius:50%;padding:3px;background:rgba(var(--wx-tint),.3)}
+      .wx-hero[data-active=true] .wx-ring{background:conic-gradient(var(--wx-accent) var(--wx-progress),#484344 0)}
       .wx-icon{display:grid;place-items:center;line-height:1;pointer-events:none;user-select:none}
-      .wx-ring .wx-icon{height:100%;border-radius:50%;font-size:52px;background:radial-gradient(circle,rgba(var(--wx-tint),.14),transparent 72%),#222724}
-      .wx-icon img{width:1em;height:1em;object-fit:contain;image-rendering:pixelated}
-      .wx-ring .wx-icon img{width:64px;height:64px}.wx-name{color:var(--wx-accent);font-size:14px}.wx-when{border-left:1px solid #ffffff25;padding-left:8px}
-      .wx-heading{justify-content:space-between;flex-wrap:wrap;gap:2px;margin:12px 1px 6px;color:#dfe7e2;font-size:11px}
-      .wx-detail{color:#afbbb4;font-size:11px}.wx-heading:has(+.wx-grid .wx-picked) .wx-detail{color:var(--wx-green)}
-      .wx-grid{display:grid;gap:5px}.wx-lunar{grid-template-columns:repeat(6,minmax(0,1fr))}.wx-hydro{grid-template-columns:repeat(8,minmax(0,1fr))}
-      .wx-cell{display:grid;place-items:center;min-width:0;aspect-ratio:1;padding:0;background:#ffffff05;border-color:#ffffff20;border-radius:6px;font-size:21px}
-      .wx-lunar .wx-cell{font-size:28px;background:#f3bb9110;border-color:#eeb47844}.wx-lunar [data-weather=Dawn]{background:#ed99bb0d;border-color:#d796c23d}
-      .wx-grid .wx-cell.wx-picked,.wx-grid .wx-cell:hover{border-color:#7db98b;background:#4b895736}
-      .wx-hint{text-align:center;margin-top:9px;font-size:10px}
-      @container(max-width:290px){.wx-hydro{grid-template-columns:repeat(6,minmax(0,1fr))}.wx-hydro .wx-cell:nth-child(n+19){display:none}.wx-lunar .wx-cell{font-size:23px}}
+      .wx-ring .wx-icon{height:100%;border-radius:50%;font-size:48px;background:radial-gradient(circle,rgba(var(--wx-tint),.32),transparent 75%),#242630}
+      .wx-icon img{width:1em;height:1em;object-fit:contain;image-rendering:pixelated}.wx-ring .wx-icon img{width:64px;height:64px}
+      .wx-heading{justify-content:space-between;flex-wrap:wrap;gap:3px;margin:0 14px;padding:13px 0 10px}
+      .wx-lunar+.wx-heading{border-top:1px solid var(--line);margin-top:14px}.wx-heading:has(+.wx-hydro) .wx-detail,.wx-heading:has(+.wx-grid .wx-picked) .wx-detail{color:var(--blue)}
+      .wx-grid{display:grid;gap:4px;margin:0 14px}.wx-lunar{grid-template-columns:repeat(6,minmax(0,1fr))}.wx-hydro{grid-template-columns:repeat(8,minmax(0,1fr))}
+      .wx-cell{display:flex;align-items:center;justify-content:center;gap:4px;flex-direction:column;min-width:0;height:34px;padding:0;border:1px solid transparent;color:#d7deeb;font-size:11px}
+      .wx-cell .wx-icon{font-size:23px}.wx-lunar .wx-cell{height:58px}.wx-lunar .wx-icon{font-size:27px}
+      .wx-grid .wx-cell:is(.wx-picked,.wx-first,:hover){border-color:#799ddd;background:#223b5e;color:white}
+      .wx-hint{justify-content:center;min-height:44px;gap:6px;padding:4px 8px;text-align:center}.wx-hint svg{color:var(--blue)}
+      @container(max-width:315px){.wx-hydro{grid-template-columns:repeat(6,minmax(0,1fr))}.wx-hydro .wx-cell:nth-child(n+19){display:none}.wx-grid,.wx-heading{margin-inline:9px}.wx-hero{gap:6px}.wx-orbit{gap:2px}.wx-ring{width:72px;height:72px}.wx-lunar .wx-icon{font-size:23px}}
       .shop-bulk{padding:7px 0 9px;border-bottom:1px solid #ffffff24}
-      .shop-bulk-title{display:flex;align-items:center;justify-content:space-between;color:#cfdbd3;font-size:11px}
+      .shop-bulk-title{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:11px}
       .shop-bulk-title button{min-width:75px}.shop-bulk>small{margin:5px 0 3px}
       .shop-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
       .shop-choice{display:flex;align-items:center;justify-content:center;gap:4px;min-width:0;padding:4px 1px;line-height:15px;font-size:11px;border-radius:4px;color:#c6d0cb}
       .shop-choice:before{content:'';box-sizing:border-box;flex:none;width:12px;height:12px;border:1px solid #a4aea9;border-radius:3px}
-      .shop-choice[aria-pressed=true]{color:#ade9bc;background:#56b37618;border-color:#70cc8a70}
+      .shop-choice[aria-pressed=true]{color:var(--blue);background:var(--soft);border-color:#577bb2}
       .shop-choice[aria-pressed=true]:before{content:'✓';font:bold 12px/10px system-ui;text-align:center;color:#152e1f;background:#78df9c;border-color:#78df9c}
       .shop-choice[aria-pressed=mixed]{color:#ffc58a;border-color:#ffa64377}
       .shop-choice[aria-pressed=mixed]:before{border-color:#ffa643;background:radial-gradient(circle,#ffa643 3px,transparent 3.5px)}
       @media(max-width:335px){.shop-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
       .feed-pet{border-top:1px solid #ffffff14}.feed-pet>summary{padding:7px 0;background:none}.feed-pet>summary .item{min-width:0}.feed-pet>.row{padding:5px 0 5px 10px}.feed-pet>.row small:empty{display:none}
-      .switch{display:inline-flex;flex:none;position:relative;width:35px;height:21px;cursor:pointer}.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}.switch span{width:35px;height:21px;border-radius:12px;background:#ffffff24;pointer-events:none}.switch span:after{content:'';display:block;width:15px;height:15px;border-radius:50%;background:#d7dedb;margin:3px;transition:transform .15s}.switch input:checked+span{background:#498060}.switch input:checked+span:after{transform:translateX(14px);background:#f1fff6}.switch input:focus-visible+span{outline:2px solid #6caf84;outline-offset:3px}
-      select,input:not([type=checkbox]){background:#161d1acc;border:1px solid #ffffff26;border-radius:4px;padding:5px;max-width:100%;min-width:0}select option{background:#252e29;color:#e5e8e9}.row select{max-width:175px}.row input[type=number]{width:84px}.body>input{width:100%;margin:8px 0}.body>button{margin:6px 5px 3px 0}.primary{background:#3e664b;border-color:#6a9876;color:#f2fff6}.primary:hover{background:#4a775a}.item{display:flex;align-items:center;gap:9px;flex:1;min-width:0}.item img,.fallback{width:25px;height:25px;object-fit:contain;image-rendering:pixelated;flex:none}.fallback{text-align:center;line-height:25px}.grip{color:#88998f;cursor:grab;user-select:none}.arrows{display:flex;flex-direction:column;gap:2px}.arrows button{font-size:10px;padding:0 5px;border-radius:4px}
-      .shop-category{margin-top:7px;border:1px solid #ffffff1b;border-radius:5px;overflow:hidden}.shop-category summary{cursor:pointer;display:flex;align-items:center;gap:7px;padding:7px 8px;background:#ffffff05;list-style:none;font-weight:600;user-select:none}.shop-category summary::-webkit-details-marker{display:none}.shop-category summary:before{content:'›';font-size:17px;line-height:1;color:#9eaea4;transition:transform .12s}.shop-category[open]>summary:before,.feed-pet[open]>summary:before{transform:rotate(90deg)}.shop-category summary small{margin:0 0 0 auto;font-size:10px;font-weight:400}.category-body{padding:0 8px}.category-body .row:last-child{border-bottom:0}
+      .switch{display:inline-flex;flex:none;position:relative;width:36px;height:21px;cursor:pointer}.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}.switch span{width:36px;height:21px;border-radius:12px;background:#4b576a;pointer-events:none}.switch span:after{content:'';display:block;width:15px;height:15px;border-radius:50%;background:#fff;margin:3px;transition:transform .15s}.switch input:checked+span{background:var(--blue)}.switch input:checked+span:after{transform:translateX(15px);background:#0a2252}.switch input:focus-visible+span{outline:2px solid var(--blue);outline-offset:3px}
+      select,input:not([type=checkbox]){background:var(--bar);border:1px solid #ffffff26;border-radius:4px;padding:5px;max-width:100%;min-width:0}select option{background:var(--slot);color:var(--ink)}.row select{max-width:175px}.row input[type=number]{width:84px}.body>input{width:100%;margin:8px 0}.body>button{margin:6px 5px 3px 0}.primary{background:var(--accent);border-color:#496fc8;color:white}.primary:hover{background:#4b70ce}.item{display:flex;align-items:center;gap:9px;flex:1;min-width:0}.item img,.fallback{width:25px;height:25px;object-fit:contain;image-rendering:pixelated;flex:none}.fallback{text-align:center;line-height:25px}.grip{color:var(--muted);cursor:grab;user-select:none}.arrows{display:flex;flex-direction:column;gap:2px}.arrows button{font-size:10px;padding:0 5px;border-radius:4px}
+      .shop-category{margin-top:7px;border:1px solid #ffffff1b;border-radius:5px;overflow:hidden}.shop-category summary{cursor:pointer;display:flex;align-items:center;gap:7px;padding:7px 8px;background:#ffffff05;list-style:none;font-weight:600;user-select:none}.shop-category summary::-webkit-details-marker{display:none}.shop-category summary:before{content:'›';font-size:17px;line-height:1;color:var(--muted);transition:transform .12s}.shop-category[open]>summary:before,.feed-pet[open]>summary:before{transform:rotate(90deg)}.shop-category summary small{margin:0 0 0 auto;font-size:10px;font-weight:400}.category-body{padding:0 8px}.category-body .row:last-child{border-bottom:0}
       .mod-list{display:grid;gap:7px;padding-top:2px}
       .mod-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 10px;background:#ffffff05;border:1px solid #ffffff1b;border-radius:6px;padding:9px 10px;overflow-wrap:anywhere}
-      .mod-card strong{font-size:13px}.mod-card small{grid-column:1/-1;margin:0;color:#b6c6bd}
-      .mod-version{display:inline-block;font-size:10px;color:#a3c8ac;margin-left:6px}
-      .mod-install{border:1px solid #6a9876;border-radius:5px;padding:4px 9px;font-size:11px;text-decoration:none;white-space:nowrap}
-      .mod-install:focus-visible{outline:2px solid #94cfaa;outline-offset:2px}
-      .hotkeys .key-tip{margin:3px 1px 10px;line-height:1.65}.key-help{margin:10px 0 4px;color:#c0cfc5}
+      .mod-card strong{font-size:13px}.mod-card small{grid-column:1/-1;margin:0;color:var(--muted)}
+      .mod-version{display:inline-block;font-size:10px;color:var(--blue);margin-left:6px}
+      .mod-install{border:1px solid #496fc8;border-radius:5px;padding:4px 9px;font-size:11px;text-decoration:none;white-space:nowrap}
+      .mod-install:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+      .hotkeys .key-tip{margin:3px 1px 10px;line-height:1.65}.key-help{margin:10px 0 4px;color:var(--muted)}
       .key-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(88px,35%) 20px;gap:6px;align-items:center;padding:6px 0}
       .key-row+.key-row{border-top:1px solid #ffffff10}.key-row>span{overflow-wrap:anywhere;font-size:12px}
-      .key-bind{padding:5px 3px;min-height:29px;overflow-wrap:anywhere;color:#b4c1b8;font-size:11px}
-      .key-bind.assigned{background:#3b684842;border-color:#658b70;color:#c3ebca;font-weight:600}
+      .key-bind{padding:5px 3px;min-height:29px;overflow-wrap:anywhere;color:var(--muted);font-size:11px}
+      .key-bind.assigned{background:var(--soft);border-color:#5277ac;color:var(--blue);font-weight:600}
       .key-bind.listening{background:#73593266;border-color:#d3a868;color:#ffdfab}
-      .key-clear{border:0;background:none;color:#aab3ae;font-size:16px;line-height:1;width:20px;padding:5px 0}
+      .key-clear{border:0;background:none;color:var(--muted);font-size:16px;line-height:1;width:20px;padding:5px 0}
       .key-clear:hover{color:#ffbfac;background:#c3786933}.key-empty{padding:9px 0}
       .seed-badge{display:inline-block;font-size:9px;font-weight:500;line-height:1.5;white-space:nowrap;padding:0 4px;margin-left:4px;border:1px solid var(--badge);border-radius:4px;color:var(--badge);background:color-mix(in srgb,var(--badge) 10%,transparent);vertical-align:middle}
-      .lock-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:8px}.crop-lock{padding:7px 3px;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0}.crop-lock img{width:32px;height:32px;object-fit:contain;image-rendering:pixelated}.crop-lock .crop-name{font-size:10px;overflow-wrap:anywhere}.crop-lock[data-lock=locked]{border-color:#67957a;background:#34554055}.crop-lock[data-lock=mixed]{border-style:dashed}.crop-lock small{font-size:10px}
-      .crop-stats{display:flex;flex-direction:column;gap:5px}.crop-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.crop-metric{border:1px solid #ffffff1b;border-radius:4px;padding:5px 2px;text-align:center;min-width:0}.crop-metric.complete{background:#42674277;border-color:#7a9c65}.metric-icons{display:flex;justify-content:center;align-items:center;gap:2px;height:22px}.metric-icons img,.goal-options img{width:21px;height:21px;object-fit:contain;image-rendering:pixelated}.crop-metric b{display:block;font-size:12px}.crop-metric small{font-size:9px;margin:1px 0 0;overflow-wrap:anywhere}.crop-total{display:flex;justify-content:space-between;border:1px solid #ffffff1b;border-radius:4px;padding:6px 8px;margin-top:6px}.crop-info{font-size:10px;color:#b5c3bb;margin:5px 0}.goal-row{display:flex;gap:7px;align-items:center;padding:6px 0;border-bottom:1px solid #ffffff10}.goal-row>small{width:39px;flex:none}.goal-options{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.goal-options label{display:flex;align-items:center;gap:2px;font-size:10px}.goal-options input[type=checkbox]{margin:0;accent-color:#6caf84}.goal-options input[type=number]{width:55px}.crop-manager .pot-actions button{font-size:11px}
-      .metric-icons{overflow:hidden;min-width:0}.metric-icons span{font-size:10px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .summary{padding:8px;background:#ffffff08;border:1px solid #ffffff13;border-radius:5px;margin:8px 0}footer{padding:6px 10px;border-top:1px solid #ffffff16;font-size:10px;color:#a7b7ad;background:#00000012;overflow-wrap:anywhere;flex:none;max-height:75px;overflow:auto}pre{white-space:pre-wrap;font-size:10px;line-height:1.8;color:#99aaa0;max-height:160px;overflow:auto}.overlay{position:fixed;inset:0;background:#10171299;display:grid;place-items:center;z-index:2147483646}.dialog{background:#262e28;border:1px solid #ffffff24;border-radius:8px;padding:15px;width:370px;max-width:calc(100vw - 24px);box-shadow:0 20px 80px #0007}.dialog ul{max-height:200px;overflow:auto;padding-left:20px}.actions{display:flex;justify-content:flex-end;gap:8px}@media(max-width:520px){.panel{max-height:calc(100dvh - 16px)}.body{padding:0 10px 9px}.row select{max-width:170px}}
+      .lock-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:8px}.crop-lock{padding:7px 3px;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0}.crop-lock img{width:32px;height:32px;object-fit:contain;image-rendering:pixelated}.crop-lock .crop-name{font-size:10px;overflow-wrap:anywhere}.crop-lock[data-lock=locked]{border-color:#597dba;background:var(--soft)}.crop-lock[data-lock=mixed]{border-style:dashed}.crop-lock small{font-size:10px}
+      .harvest-overview,.crop-info,.harvest-overview button,.metric-line>span:first-child,.crop-breakdown,.crop-breakdown .crop-metric,.goal-options,.goal-options label,.goal-row{display:flex;align-items:center;gap:6px}
+      .harvest-overview{padding:15px 15px 0;justify-content:space-between}
+      .harvest-overview button{height:34px;padding:0 12px;font-weight:600;white-space:nowrap}
+      .crop-total{font-size:13px;color:var(--muted)}.crop-total small{font-size:12px;margin:0}.crop-total strong{font:650 29px/1.1 "Segoe UI",sans-serif;color:var(--ink)}
+      .crop-info{padding:8px 15px 14px;gap:5px;color:var(--muted);font-size:11.5px;flex-wrap:wrap}
+      .completion-label{position:absolute;clip-path:inset(50%);width:1px;height:1px;white-space:nowrap;overflow:hidden}
+      .crop-info i{height:10px;width:1px;background:#39414e;margin:0 5px}.crop-info svg:first-of-type,.unknown,.missing{color:var(--amber)}
+      .crop-stats{border-block:1px solid var(--line);padding-bottom:3px;margin-bottom:4px}.crop-stats p{padding:0 15px}
+      .metric-line{display:grid;align-items:center;grid-template-columns:minmax(94px,1fr) 15% 15% 23% 13px;text-align:center;padding:0 12px 0 15px;min-height:35px;list-style:none}
+      .metric-line>span:first-child{text-align:left;gap:8px}.metric-line svg,.crop-manager summary svg{color:var(--muted)}
+      .metric-head{min-height:30px;font-size:11px;color:var(--muted);background:#1f242c}
+      .crop-manager summary{cursor:pointer}.crop-manager summary::-webkit-details-marker{display:none}
+      .crop-manager details[open]>summary,.crop-manager summary:hover{background:var(--slot)}
+      .crop-manager details[open]>summary>svg:last-child{transform:rotate(180deg)}
+      .crop-metric{font-weight:600}.crop-metric.muted{color:#8895a8;font-weight:400}.crop-metric.complete{color:var(--green);background:#1c3934;border-radius:4px}
+      .crop-metric.cleanse,.crop-aside{color:var(--blue)}
+      .crop-breakdown,.goal-options{flex-wrap:wrap;min-width:0}
+      .crop-breakdown{padding:9px 13px;background:var(--bar);font-size:11px}
+      .crop-breakdown .crop-metric{padding:2px 5px;gap:4px}
+      .crop-breakdown img,.goal-options img{width:21px;height:21px;object-fit:contain;image-rendering:pixelated}
+      .crop-manager>.shop-category{border:0;border-radius:0;margin:0}
+      .crop-manager>.shop-category>summary{height:36px;padding:0 12px 0 15px;gap:8px;background:none}
+      .crop-manager>.shop-category>summary:before{display:none}
+      .crop-manager>.shop-category>summary:hover,.crop-manager>.shop-category[open]>summary{background:var(--slot)}
+      .crop-aside{margin-left:auto;font-weight:500;font-size:11.5px}
+      .crop-manager .category-body{background:var(--bar);padding:6px 13px 10px}
+      .goal-row{padding:6px 0;border-bottom:1px solid var(--line)}.goal-row>small{width:39px;flex:none}
+      .goal-options label{cursor:pointer;gap:4px;font-size:11px}.goal-options input[type=checkbox]{margin:0}
+      .goal-options input[type=number]{width:55px}.crop-manager .pot-actions button{font-size:11px}
+      .harvest-switches{margin-top:4px;border-top:1px solid var(--line);padding:8px 15px 10px}
+      .harvest-switches .row{border:0;padding:6px 0}
+      @media(max-width:335px){.metric-line{padding:0 8px 0 10px}.harvest-overview button{padding:0 7px}}
+      .summary{padding:8px;background:#ffffff08;border:1px solid #ffffff13;border-radius:5px;margin:8px 0}footer{padding:6px 10px;border-top:1px solid #ffffff16;font-size:10px;color:var(--muted);background:#00000012;overflow-wrap:anywhere;flex:none;max-height:75px;overflow:auto}pre{white-space:pre-wrap;font-size:10px;line-height:1.8;color:var(--muted);max-height:160px;overflow:auto}.overlay{position:fixed;inset:0;background:#060a12aa;display:grid;place-items:center;z-index:2147483646}.dialog{background:var(--bg);border:1px solid #ffffff24;border-radius:6px;padding:15px;width:370px;max-width:calc(100vw - 24px);box-shadow:0 20px 80px #0007}.dialog ul{max-height:200px;overflow:auto;padding-left:20px}.actions{display:flex;justify-content:flex-end;gap:8px}@media(max-width:520px){.panel{max-height:calc(100dvh - 16px)}.body{padding:4px 10px 9px}.row select{max-width:170px}}
     `});
     icon=button('🐌',()=>{
       if(!panel.hidden){closePanel();return;}
       panel.hidden=false;bringForward(panel);refresh(true);
       if(!forecastPanelPosition)placeWindow(forecastPanel,null);
     },'icon');icon.setAttribute('aria-label','Original Snail 열기');
+    icon.replaceChildren(uiIcon('snail',26));
     cropIcon=button('🏡',()=>openCropManager(true),'icon crop-manager-icon');
+    cropIcon.replaceChildren(uiIcon('leaf',22));
     cropIcon.setAttribute('aria-label','작물 관리 열기');
     forecastIcon=button('🌦️',()=>openForecast(true),'icon forecast-icon');
+    forecastIcon.replaceChildren(uiIcon('sky',22));
     forecastIcon.setAttribute('aria-label','일기 예보 열기');
     iconBar=el('div',{class:'icon-bar',role:'group',ariaLabel:'Original Snail 바로가기'},icon);
     enableLauncherDrag();
     content=el('main',{class:'body'});footer=el('footer',{role:'status','ariaLive':'polite',text:status});
     panel=el('section',{class:'panel',hidden:true,ariaLabel:'Original Snail'},el('header',{},
-      el('div',{class:'brand'},el('strong',{text:'Original Snail',class:'title-handle',title:'드래그하여 창 이동'}),button('×',closePanel)),
-      el('div',{class:'badges'},el('span',{class:'connection',text:'○ 연결 대기'}),el('span',{class:'version',text:VERSION})),
-      el('div',{class:'subhead'},button('‹ 뒤로',()=>go('home'),'back'),el('span',{class:'page-name'}))),content,footer,
+      el('div',{class:'brand'},uiIcon('snail',21),el('strong',{text:'Original Snail',class:'title-handle',title:'드래그하여 창 이동'}),
+        el('span',{class:'version',text:VERSION}),iconButton('gear','⚙️  설정',()=>go('settings'),'settings-link'),iconButton('close','×',closePanel)),
+      el('div',{class:'subhead'},button('‹ 뒤로',()=>go('home'),'back'),el('span',{class:'page-name'}),el('span',{class:'connection',text:'연결 대기'}))),content,footer,
       button('중지',stopCurrentJob,'stop'));
     enablePanelDrag(panel.querySelector('header'));
     cropContent=el('main',{class:'body'});
-    const cropHeader=el('header',{},el('div',{class:'brand'},el('strong',{text:'🏡 작물 관리'}),button('×',()=>cropPanel.hidden=true)));
+    const cropHeader=el('header',{},el('div',{class:'brand'},uiIcon('leaf'),el('strong',{text:'작물 관리'}),iconButton('close','×',()=>cropPanel.hidden=true)));
     cropFooter=el('footer',{class:'crop-status',role:'status','ariaLive':'polite',hidden:true});
     cropPanel=el('section',{class:'crop-window',hidden:true,ariaLabel:'작물 관리 창'},cropHeader,cropContent,cropFooter);
     enablePanelDrag(cropHeader,cropPanel,position=>{cropPanelPosition=position;placeWindow(cropPanel,position);});
-    const forecastHeader=el('header',{},el('div',{class:'brand'},el('strong',{text:'🌦️ 일기 예보'}),button('×',closeForecast)));
+    const forecastHeader=el('header',{},el('div',{class:'brand'},uiIcon('sky'),el('strong',{text:'일기 예보'}),iconButton('close','×',closeForecast)));
     forecastContent=el('main',{class:'body'});
     forecastPanel=el('section',{class:'forecast-window',hidden:true,ariaLabel:'일기 예보 창'},forecastHeader,forecastContent);
     enablePanelDrag(forecastHeader,forecastPanel,position=>{forecastPanelPosition=position;placeWindow(forecastPanel,position);});
@@ -3865,1548 +3997,3 @@
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount,{once:true});else mount();
 })();
-
-// BEGIN embedded Snail with Skins
-if (typeof window !== "undefined" && !(typeof module === "object" && module.exports)) {
-// Sprite discovery and atlas decoding adapted from the supplied Arie's Mod 4.0.3.
-// Standalone visual controls; does not send game commands or edit game data.
-(function () {
-'use strict';
-var __getOwnPropNames = Object.getOwnPropertyNames;
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-};
-  // src/platform/pageContext.ts
-  function shareGlobal(name, value) {
-    try {
-      pageWindow[name] = value;
-    } catch {
-    }
-    if (isSandboxed) {
-      try {
-        sandboxWindow[name] = value;
-      } catch {
-      }
-    }
-  }
-  function readSharedGlobal(name) {
-    if (isSandboxed) {
-      const sandboxValue = sandboxWindow[name];
-      if (sandboxValue !== void 0) return sandboxValue;
-    }
-    return pageWindow[name];
-  }
-  var sandboxWindow, pageWindow, isSandboxed;
-  var init_pageContext = __esm({
-    "src/platform/pageContext.ts"() {
-      "use strict";
-      sandboxWindow = window;
-      pageWindow = typeof unsafeWindow !== "undefined" && unsafeWindow ? unsafeWindow : sandboxWindow;
-      isSandboxed = pageWindow !== sandboxWindow;
-    }
-  });
-
-  // src/game/sprites/settings.ts
-  var DEFAULT_CFG, MUT_G1, MUT_G2, MUT_G3;
-  var init_settings = __esm({
-    "src/game/sprites/settings.ts"() {
-      "use strict";
-      DEFAULT_CFG = {
-        origin: "https://magicgarden.gg"
-      };
-      MUT_G1 = ["", "Gold", "Rainbow"].filter(Boolean);
-      MUT_G2 = ["", "Wet", "Chilled", "Frozen", "Thunderstruck", "Thundercharged"].filter(Boolean);
-      MUT_G3 = ["", "Dawnlit", "Ambershine", "Dawncharged", "Ambercharged"].filter(Boolean);
-    }
-  });
-
-  // src/game/sprites/state.ts
-  function createInitialState() {
-    return {
-      started: false,
-      loaded: false,
-      version: null,
-      base: null,
-      ctors: null,
-      app: null,
-      renderer: null,
-      tex: /* @__PURE__ */ new Map(),
-      atlasBases: /* @__PURE__ */ new Set()
-    };
-  }
-  function createSpriteContext() {
-    return {
-      cfg: { ...DEFAULT_CFG },
-      state: createInitialState()
-    };
-  }
-  var init_state = __esm({
-    "src/game/sprites/state.ts"() {
-      "use strict";
-      init_settings();
-    }
-  });
-
-  // src/game/sprites/context.ts
-  function setPixiHooks(hooks2) {
-    pixiHooks = hooks2;
-  }
-  function getSpriteState() {
-    return spriteContext.state;
-  }
-  function getReadySpriteState() {
-    const state5 = spriteContext.state;
-    return state5.renderer && state5.ctors?.Text ? state5 : null;
-  }
-  function getPixiApp() {
-    return pixiHooks?.app ?? spriteContext.state.app;
-  }
-  var spriteContext, pixiHooks;
-  var init_context = __esm({
-    "src/game/sprites/context.ts"() {
-      "use strict";
-      init_state();
-      spriteContext = createSpriteContext();
-      pixiHooks = null;
-    }
-  });
-
-  // src/game/sprites/utils/async.ts
-  async function waitWithTimeout(p, ms, label2) {
-    const t0 = performance.now();
-    while (performance.now() - t0 < ms) {
-      const result = await Promise.race([p, sleep(50).then(() => null)]);
-      if (result !== null) return result;
-    }
-    throw new Error(`${label2} timeout`);
-  }
-  var sleep;
-  var init_async = __esm({
-    "src/game/sprites/utils/async.ts"() {
-      "use strict";
-      init_pageContext();
-      sleep = (ms) => new Promise((resolve) => pageWindow.setTimeout(resolve, ms));
-    }
-  });
-
-  // src/game/sprites/pixi/hooks.ts
-  function mkSyntheticApp(renderer) {
-    const stage = renderer?.lastObjectRendered ?? renderer?.stage ?? null;
-    return { renderer, stage };
-  }
-  function createPixiHooks() {
-    let appResolver;
-    let rdrResolver;
-    const appReady = new Promise((resolve) => appResolver = resolve);
-    const rendererReady = new Promise((resolve) => rdrResolver = resolve);
-    let APP = null;
-    let RDR = null;
-    let PIXI_VER = null;
-    const resolveApp = (a) => {
-      APP = a;
-      appResolver(a);
-    };
-    const resolveRdr = (r, v) => {
-      RDR = r;
-      if (v) PIXI_VER = v;
-      rdrResolver(r);
-      resolveApp(APP ?? mkSyntheticApp(r));
-    };
-    const hook = (name, cb) => {
-      const root4 = pageWindow;
-      const prev = root4[name];
-      root4[name] = function() {
-        try {
-          cb.apply(this, arguments);
-        } finally {
-          if (typeof prev === "function") {
-            try {
-              prev.apply(this, arguments);
-            } catch {
-            }
-          }
-        }
-      };
-    };
-    hook("__PIXI_APP_INIT__", (a, v) => {
-      if (v) PIXI_VER = v;
-      resolveApp(a);
-    });
-    hook("__PIXI_RENDERER_INIT__", (r, v) => resolveRdr(r, v));
-    const tryResolveExisting = () => {
-      const root4 = pageWindow;
-      const devtools = root4.__PIXI_DEVTOOLS__;
-      if (devtools?.renderers?.size > 0) {
-        const rdr = [...devtools.renderers][0];
-        if (rdr) resolveRdr(rdr);
-      }
-      if (!APP) {
-        const maybeApp = root4.__PIXI_APP__ || root4.PIXI_APP || root4.app;
-        if (maybeApp?.renderer) resolveApp(maybeApp);
-      }
-      if (!RDR) {
-        const maybeRdr = root4.__PIXI_RENDERER__ || root4.renderer || APP?.renderer;
-        if (maybeRdr) resolveRdr(maybeRdr);
-      }
-    };
-    tryResolveExisting();
-    const pageWin = pageWindow;
-    let fallbackPolls = 0;
-    const fallbackInterval = pageWin.setInterval(() => {
-      if (APP && RDR) {
-        pageWin.clearInterval(fallbackInterval);
-        return;
-      }
-      tryResolveExisting();
-      fallbackPolls += 1;
-      if (fallbackPolls >= 50) {
-        pageWin.clearInterval(fallbackInterval);
-      }
-    }, 100);
-    return {
-      get app() {
-        return APP;
-      },
-      get renderer() {
-        return RDR;
-      },
-      get pixiVersion() {
-        return PIXI_VER;
-      },
-      appReady,
-      rendererReady
-    };
-  }
-  async function waitForPixi(handles, timeoutMs = 15e3) {
-    const app = await waitWithTimeout(handles.appReady, timeoutMs, "PIXI app");
-    const renderer = await waitWithTimeout(handles.rendererReady, timeoutMs, "PIXI renderer");
-    return { app:handles.app ?? app, renderer:handles.renderer ?? renderer, version: handles.pixiVersion };
-  }
-  var init_hooks = __esm({
-    "src/game/sprites/pixi/hooks.ts"() {
-      "use strict";
-      init_async();
-      init_pageContext();
-    }
-  });
-
-  // src/game/sprites/utils/pixi.ts
-  function findAny(root4, pred, lim = 25e3) {
-    const stack = [root4];
-    const seen = /* @__PURE__ */ new Set();
-    let n = 0;
-    while (stack.length && n++ < lim) {
-      const node = stack.pop();
-      if (!node || seen.has(node)) continue;
-      seen.add(node);
-      if (pred(node)) return node;
-      const children = node.children;
-      if (Array.isArray(children)) {
-        for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
-      }
-    }
-    return null;
-  }
-  function findAnyPerBranch(root4, pred, limPerBranch = 25e3) {
-    if (!root4) return null;
-    if (pred(root4)) return root4;
-    const children = root4.children;
-    if (!Array.isArray(children)) return null;
-    for (const child of children) {
-      const hit = findAny(child, pred, limPerBranch);
-      if (hit) return hit;
-    }
-    return null;
-  }
-  function ctorsFromStage(stage) {
-    if (!stage) return null;
-    const anySpr = findAnyPerBranch(stage, (x) => x?.texture?.frame && x?.constructor && x?.texture?.constructor && x?.texture?.frame?.constructor);
-    if (!anySpr) return null;
-    const hasTextAndStyle = (x) => (typeof x?.text === "string" || typeof x?.text === "number") && x?.style;
-    const isRiveLikeNode = (x) => !!(x?.artboard || x?.stateMachine || x?.rive);
-    const anyTxt = findAnyPerBranch(stage, (x) => hasTextAndStyle(x) && x?.renderPipeId === "text") ?? findAnyPerBranch(stage, (x) => hasTextAndStyle(x) && !isRiveLikeNode(x));
-    // Skins do not require a text node.
-    return {
-      Container: stage.constructor,
-      Sprite: anySpr.constructor,
-      Texture: anySpr.texture.constructor,
-      Rectangle: anySpr.texture.frame.constructor,
-      Text: anyTxt?.constructor ?? null
-    };
-  }
-  function getCtors(app) {
-    const root4 = pageWindow;
-    const P = root4.PIXI;
-    if (P?.Texture && P?.Sprite && P?.Container && P?.Rectangle) {
-      return { Container: P.Container, Sprite: P.Sprite, Texture: P.Texture, Rectangle: P.Rectangle, Text: P.Text || null };
-    }
-    const renderer = app?.renderer ?? app;
-    for (const candidate of [app?.stage, renderer?.lastObjectRendered, renderer?.stage]) {
-      const hit = ctorsFromStage(candidate);
-      if (hit) return hit;
-    }
-    throw new Error("No Sprite found (ctors): PIXI not exposed and stage not yet rendered.");
-  }
-  function rememberBaseTex(tex, atlasBases) {
-    const base = baseTexOf(tex);
-    if (base) atlasBases.add(base);
-  }
-  var baseTexOf;
-  var init_pixi = __esm({
-    "src/game/sprites/utils/pixi.ts"() {
-      "use strict";
-      init_pageContext();
-      baseTexOf = (tex) => tex?.baseTexture ?? tex?.source?.baseTexture ?? tex?.source ?? tex?._baseTexture ?? null;
-    }
-  });
-
-  // src/game/sprites/pixi/resolvePixi.ts
-  async function resolvePixiFast(hooks2) {
-    const root4 = pageWindow;
-    const debugInfo = {
-      startedAt: Date.now(),
-      resolvedVia: null,
-      resolvedAt: null
-    };
-    root4.__SNAIL_SKINS_RESOLVE_PIXI_DEBUG__ = debugInfo;
-    const resolved = (via, bundle) => {
-      debugInfo.resolvedVia = via;
-      debugInfo.resolvedAt = Date.now();
-      return bundle;
-    };
-    const check = () => {
-      const app = root4.__PIXI_APP__ || root4.PIXI_APP || root4.app || hooks2.app || null;
-      const renderer = root4.__PIXI_RENDERER__ || root4.PIXI_RENDERER__ || root4.renderer || app?.renderer || hooks2.renderer || null;
-      return app && renderer ? { app, renderer, version: root4.__PIXI_VERSION__ || null } : null;
-    };
-    const hit = check();
-    if (hit) return resolved("fast-check-immediate", hit);
-    const start2 = performance.now();
-    while (performance.now() - start2 < 5e3) {
-      await sleep(50);
-      const retry = check();
-      if (retry) return resolved("fast-check-retry", retry);
-    }
-    const waited = await waitForPixi(hooks2);
-    return resolved("waitForPixi-fallback", { app: waited.app, renderer: waited.renderer, version: waited.version });
-  }
-  function inspectStage(root4) {
-    const stack = [root4];
-    const seen = /* @__PURE__ */ new Set();
-    let totalNodes = 0;
-    let spriteLikeCount = 0;
-    let textLikeCount = 0;
-    let n = 0;
-    while (stack.length && n++ < 25e3) {
-      const cur = stack.pop();
-      if (!cur || seen.has(cur)) continue;
-      seen.add(cur);
-      totalNodes++;
-      if (cur?.texture?.frame && cur?.constructor && cur?.texture?.constructor && cur?.texture?.frame?.constructor) spriteLikeCount++;
-      if ((typeof cur?.text === "string" || typeof cur?.text === "number") && cur?.style) textLikeCount++;
-      const children = cur.children;
-      if (Array.isArray(children)) {
-        for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
-      }
-    }
-    const topChildLabels = Array.isArray(root4?.children) ? root4.children.map((c) => c?.label || c?.constructor?.name || typeof c) : [];
-    return { totalNodes, spriteLikeCount, textLikeCount, topChildLabels };
-  }
-  async function waitForCtors(app, renderer) {
-    const attempts = [];
-    pageWindow.__SNAIL_SKINS_CTORS_DEBUG__ = attempts;
-    let iteration = 0;
-    const snapshot3 = () => {
-      const stage = app?.stage;
-      const lor = renderer?.lastObjectRendered;
-      const rStage = renderer?.stage;
-      const walkRoot = stage || lor || rStage || null;
-      attempts.push({
-        at: Date.now(),
-        hasAppStage: !!stage,
-        appStageChildren: Array.isArray(stage?.children) ? stage.children.length : -1,
-        hasLastObjectRendered: !!lor,
-        lastObjectRenderedChildren: Array.isArray(lor?.children) ? lor.children.length : -1,
-        hasRendererStage: !!rStage,
-        rendererStageChildren: Array.isArray(rStage?.children) ? rStage.children.length : -1,
-        documentHidden: typeof document !== "undefined" ? document.hidden : false,
-        visibilityState: typeof document !== "undefined" ? document.visibilityState : "unknown",
-        hasFocus: typeof document !== "undefined" ? document.hasFocus() : false,
-        // The deep walk is costly: about once a second, not every 100 ms.
-        inspect: walkRoot && iteration % 10 === 0 ? inspectStage(walkRoot) : null
-      });
-      iteration += 1;
-    };
-    const deadline = Date.now() + 1e4;
-    while (Date.now() < deadline) {
-      app=hooks?.app || app;renderer=hooks?.renderer || renderer;
-      snapshot3();
-      try {
-        return getCtors(app);
-      } catch {
-      }
-      if (app && !app.stage && renderer?.lastObjectRendered) {
-        app.stage = renderer.lastObjectRendered;
-      }
-      await sleep(100);
-    }
-    snapshot3();
-    return getCtors(app);
-  }
-  var init_resolvePixi = __esm({
-    "src/game/sprites/pixi/resolvePixi.ts"() {
-      "use strict";
-      init_pageContext();
-      init_hooks();
-      init_pixi();
-      init_async();
-    }
-  });
-
-  // src/game/sprites/pixi/rendererHealth.ts
-  function canvasOf(renderer) {
-    return renderer?.canvas || renderer?.view?.canvas || renderer?.view || null;
-  }
-  function watchRendererHealth(state5, hooks2) {
-    const pageWin = pageWindow;
-    let staleStreak = 0;
-    let needsCtorsRederive = false;
-    const debugState3 = {
-      checks: 0,
-      staleStreak: 0,
-      swaps: [],
-      ctorsRederiveAttempts: 0,
-      lastCtorsRederiveError: null
-    };
-    pageWin.__SNAIL_SKINS_RENDERER_HEALTH_DEBUG__ = debugState3;
-    pageWin.setInterval(() => {
-      try {
-        debugState3.checks += 1;
-        if (needsCtorsRederive) {
-          debugState3.ctorsRederiveAttempts += 1;
-          try {
-            state5.ctors = getCtors(state5.app ?? state5.renderer);
-            needsCtorsRederive = false;
-            debugState3.lastCtorsRederiveError = null;
-            console.info("[Snail with Skins] re-derived ctors from the new renderer");
-          } catch (error) {
-            debugState3.lastCtorsRederiveError = String(error?.message ?? error);
-          }
-        }
-        const canvas = canvasOf(state5.renderer);
-        const canvasHealthy = !!canvas && typeof document !== "undefined" && document.contains(canvas);
-        if (canvasHealthy) {
-          staleStreak = 0;
-          debugState3.staleStreak = 0;
-          return;
-        }
-        staleStreak += 1;
-        debugState3.staleStreak = staleStreak;
-        if (staleStreak < REQUIRED_STALE_STREAK) return;
-        const freshRenderer = hooks2.renderer;
-        if (!freshRenderer || freshRenderer === state5.renderer) return;
-        const freshCanvas = canvasOf(freshRenderer);
-        if (!freshCanvas || typeof document === "undefined" || !document.contains(freshCanvas)) return;
-        console.info("[Snail with Skins] renderer canvas went stale, re-resolved a fresh one");
-        debugState3.swaps.push({ at: Date.now(), fromCanvasInDoc: canvasHealthy });
-        state5.renderer = freshRenderer;
-        if (hooks2.app) state5.app = hooks2.app;
-        needsCtorsRederive = true;
-        staleStreak = 0;
-        debugState3.staleStreak = 0;
-      } catch (error) {
-        console.warn("[Snail with Skins] renderer health check failed", error);
-      }
-    }, RENDERER_HEALTH_CHECK_MS);
-  }
-  var RENDERER_HEALTH_CHECK_MS, REQUIRED_STALE_STREAK;
-  var init_rendererHealth = __esm({
-    "src/game/sprites/pixi/rendererHealth.ts"() {
-      "use strict";
-      init_pageContext();
-      init_pixi();
-      RENDERER_HEALTH_CHECK_MS = 1e3;
-      REQUIRED_STALE_STREAK = 3;
-    }
-  });
-
-  // src/game/sprites/utils/path.ts
-  function normalizeSegments(path) {
-    const out = [];
-    for (const part2 of path.split("/")) {
-      if (part2 === "" || part2 === ".") continue;
-      if (part2 === "..") {
-        out.pop();
-        continue;
-      }
-      out.push(part2);
-    }
-    return out.join("/");
-  }
-  function animParse(key2) {
-    const parts = splitKey(key2);
-    const last = parts[parts.length - 1];
-    const match = last && last.match(/^(.*?)(?:[_-])(\d{1,6})(\.[a-z0-9]+)?$/i);
-    if (!match) return null;
-    const baseName = (match[1] || "") + (match[3] || "");
-    const idx = Number(match[2]);
-    if (!baseName || !Number.isFinite(idx)) return null;
-    return { baseKey: parts.slice(0, -1).concat(baseName).join("/"), idx, frameKey: key2 };
-  }
-  var splitKey, joinPath, dirOf, relPath;
-  var init_path = __esm({
-    "src/game/sprites/utils/path.ts"() {
-      "use strict";
-      splitKey = (key2) => String(key2 || "").split("/").filter(Boolean);
-      joinPath = (base, path) => base.replace(/\/?$/, "/") + String(path || "").replace(/^\//, "");
-      dirOf = (path) => path.lastIndexOf("/") >= 0 ? path.slice(0, path.lastIndexOf("/") + 1) : "";
-      relPath = (base, path) => typeof path === "string" ? normalizeSegments(path.startsWith("/") ? path.slice(1) : dirOf(base) + path) : path;
-    }
-  });
-
-  // src/platform/environment.ts
-  function isDiscordActivityContext() {
-    try {
-      return window.location.hostname.endsWith("discordsays.com");
-    } catch {
-      return false;
-    }
-  }
-  function isInIframe() {
-    try {
-      return window.top !== window.self;
-    } catch {
-      return true;
-    }
-  }
-  function hostOf(url) {
-    if (!url) return null;
-    try {
-      return new URL(url).hostname;
-    } catch {
-      return null;
-    }
-  }
-  function detectEnvironment() {
-    const framed = isInIframe();
-    const referrerHost = hostOf(document.referrer);
-    const embeddedInDiscord = framed && !!referrerHost && /(^|\.)discord(app)?\.com$/i.test(referrerHost);
-    return {
-      surface: isDiscordActivityContext() || embeddedInDiscord ? "discord" : "web",
-      host: location.hostname,
-      origin: location.origin,
-      isInIframe: framed,
-      platform: /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? "mobile" : "desktop"
-    };
-  }
-  function isDiscordSurface() {
-    return detectEnvironment().surface === "discord";
-  }
-  var init_environment = __esm({
-    "src/platform/environment.ts"() {
-      "use strict";
-    }
-  });
-
-  // src/platform/http.ts
-  function hasGm() {
-    return typeof GM_xmlhttpRequest === "function";
-  }
-  function gmRequest(req, kind) {
-    return new Promise((resolve, reject2) => {
-      if (!hasGm()) {
-        reject2(new Error("GM_xmlhttpRequest not available"));
-        return;
-      }
-      let deadline;
-      if (req.timeoutMs) {
-        deadline = setTimeout(
-          () => reject2(new Error(`Hard timeout for ${req.url}`)),
-          req.timeoutMs + HARD_DEADLINE_GRACE_MS
-        );
-      }
-      const settle = () => clearTimeout(deadline);
-      const details2 = {
-        method: req.method ?? "GET",
-        url: req.url,
-        onload: (res) => {
-          settle();
-          const body = kind === "text" ? res.responseText : res.response;
-          resolve({ status: res.status, ok: isOk(res.status), body: body ?? null });
-        },
-        onerror: () => {
-          settle();
-          reject2(new Error(`Network error for ${req.url}`));
-        },
-        ontimeout: () => {
-          settle();
-          reject2(new Error(`Timeout for ${req.url}`));
-        }
-      };
-      if (kind !== "text") details2.responseType = kind;
-      if (req.headers) details2.headers = req.headers;
-      if (req.body !== void 0) details2.data = req.body;
-      if (req.noCache) details2.nocache = true;
-      if (req.timeoutMs) details2.timeout = req.timeoutMs;
-      GM_xmlhttpRequest(details2);
-    });
-  }
-  async function fetchRequest(req, kind) {
-    const res = await fetch(req.url, {
-      method: req.method ?? "GET",
-      headers: req.headers,
-      body: req.body,
-      cache: req.noCache ? "no-store" : void 0
-    });
-    const body = kind === "blob" ? await res.blob() : kind === "arraybuffer" ? await res.arrayBuffer() : await res.text();
-    return { status: res.status, ok: res.ok, body };
-  }
-  async function request(req, kind) {
-    if (req.preferGm) {
-      if (hasGm()) {
-        try {
-          const res = await gmRequest(req, kind);
-          if (res.ok) return res;
-        } catch {
-        }
-      }
-      return fetchRequest(req, kind);
-    }
-    if (isDiscordActivityContext()) return gmRequest(req, kind);
-    try {
-      return await fetchRequest(req, kind);
-    } catch (error) {
-      if (!hasGm()) throw error;
-      return gmRequest(req, kind);
-    }
-  }
-  async function getOk(url, kind, options2) {
-    const res = await request({ ...options2, url }, kind);
-    if (!res.ok || res.body == null) throw new Error(`HTTP ${res.status} for ${url}`);
-    return res.body;
-  }
-  async function getJSON(url, options2) {
-    return JSON.parse(await getText(url, options2));
-  }
-  var HARD_DEADLINE_GRACE_MS, isOk, getText, getBlob;
-  var init_http = __esm({
-    "src/platform/http.ts"() {
-      "use strict";
-      init_environment();
-      HARD_DEADLINE_GRACE_MS = 2e3;
-      isOk = (status2) => status2 >= 200 && status2 < 300;
-      getText = (url, options2) => getOk(url, "text", options2);
-      getBlob = (url, options2) => getOk(url, "blob", options2);
-    }
-  });
-
-  // src/game/sprites/data/assetFetcher.ts
-  function blobToImage(blob) {
-    return new Promise((resolve, reject2) => {
-      const url = URL.createObjectURL(blob);
-      const img = new Image();
-      img.decoding = "async";
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        resolve(img);
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject2(new Error("decode fail"));
-      };
-      img.src = url;
-    });
-  }
-  function isKtx2Path(path) {
-    return typeof path === "string" && path.toLowerCase().endsWith(".ktx2");
-  }
-  function matchesManagedTexture(bt, imgName) {
-    if (!bt) return false;
-    const needle = imgName.toLowerCase();
-    if (typeof bt.label === "string" && bt.label.toLowerCase().includes(needle)) return true;
-    if (typeof bt.cacheId === "string" && bt.cacheId.toLowerCase().includes(needle)) return true;
-    const resUrl = bt.resource?.url || bt.resource?.src || bt.source?.url || bt.source?.src || "";
-    if (typeof resUrl === "string" && resUrl.toLowerCase().includes(needle)) return true;
-    if (Array.isArray(bt.textureCacheIds)) {
-      for (const id of bt.textureCacheIds) {
-        if (typeof id === "string" && id.toLowerCase().includes(needle)) return true;
-      }
-    }
-    return false;
-  }
-  function getManagedTextures(renderer) {
-    const candidates = [
-      renderer?.textureGC?.managedTextures,
-      renderer?.texture?.managedTextures,
-      renderer?.texture?._managedTextures,
-      renderer?.textureSystem?.managedTextures
-    ];
-    for (const list of candidates) {
-      if (Array.isArray(list) && list.length) return list;
-    }
-    return [];
-  }
-  async function loadKtx2AsTexture(imgName, renderer, ctors, timeoutMs = 3e3) {
-    const root4 = pageWindow;
-    const PIXI = root4.PIXI;
-    if (PIXI?.Assets?.load) {
-      try {
-        return await PIXI.Assets.load({ src: imgName, loadParser: "loadTextures" });
-      } catch {
-      }
-    }
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const managed = getManagedTextures(renderer);
-      for (const bt of managed) {
-        if (matchesManagedTexture(bt, imgName)) {
-          if (ctors?.Texture && typeof bt.frame === "undefined" && typeof bt.width === "number") {
-            try {
-              return new ctors.Texture(bt);
-            } catch {
-            }
-          }
-          return bt;
-        }
-      }
-      await new Promise((r) => root4.setTimeout(r, 250));
-    }
-    if (ctors?.Texture?.from) {
-      for (const alias of [imgName, imgName.replace(/^.*\//, "")]) {
-        try {
-          const cached2 = ctors.Texture.from(alias);
-          if (cached2 && cached2 !== ctors.Texture.EMPTY) return cached2;
-        } catch {
-        }
-      }
-    }
-    throw new Error(`KTX2 base texture not found in renderer for "${imgName}"`);
-  }
-  function srcPath(entry) {
-    if (typeof entry === "string") return entry;
-    return typeof entry?.src === "string" && entry.src ? entry.src : null;
-  }
-  function srcResolution(entry) {
-    if (typeof entry === "string") return 1;
-    const value = Number(entry?.resolution);
-    return Number.isFinite(value) && value > 0 ? value : 1;
-  }
-  function isAtlasJsonPath(path) {
-    return path.endsWith(".json") && path !== "manifest.json" && !path.startsWith("audio/");
-  }
-  function extractAtlasJsons(manifest) {
-    const jsons = /* @__PURE__ */ new Set();
-    for (const bundle of manifest.bundles || []) {
-      for (const asset of bundle.assets || []) {
-        let best = null;
-        for (const entry of asset.src || []) {
-          const path = srcPath(entry);
-          if (!path || !isAtlasJsonPath(path)) continue;
-          const resolution = srcResolution(entry);
-          if (!best || resolution > best.resolution) best = { path, resolution };
-        }
-        if (best) jsons.add(best.path);
-      }
-    }
-    return jsons;
-  }
-  async function loadAtlasJsons(base, manifest) {
-    const jsons = extractAtlasJsons(manifest);
-    const seen = /* @__PURE__ */ new Set();
-    const data = {};
-    const loadOne = async (path) => {
-      if (seen.has(path)) return;
-      seen.add(path);
-      const json = await getJSON2(joinPath(base, path));
-      data[path] = json;
-      if (json?.meta?.related_multi_packs) {
-        for (const rel of json.meta.related_multi_packs) {
-          await loadOne(relPath(path, rel));
-        }
-      }
-    };
-    for (const p of jsons) {
-      await loadOne(p);
-    }
-    return data;
-  }
-  var ASSET_REQUEST, getJSON2, getBlob2;
-  var init_assetFetcher = __esm({
-    "src/game/sprites/data/assetFetcher.ts"() {
-      "use strict";
-      init_path();
-      init_http();
-      init_pageContext();
-      ASSET_REQUEST = { preferGm: true, timeoutMs: 5e3 };
-      getJSON2 = (url) => getJSON(url, ASSET_REQUEST);
-      getBlob2 = (url) => getBlob(url, ASSET_REQUEST);
-    }
-  });
-
-  // src/game/sprites/pixi/atlasToTextures.ts
-  function mkRect(Rectangle, x, y, w, h2) {
-    return new Rectangle(x, y, w, h2);
-  }
-  function mkSubTex(Texture, baseTex, frame, orig, trim, rotate, anchor) {
-    let t;
-    const src = baseTex?.source ?? baseTex?.baseTexture ?? baseTex;
-    try {
-      t = new Texture({ source: src, frame, orig, trim: trim || void 0, rotate: rotate || 0 });
-    } catch {
-      try {
-        t = new Texture(src, frame, orig, trim || void 0, rotate || 0);
-      } catch {
-        t = new Texture(baseTex, frame, orig, trim || void 0, rotate || 0);
-      }
-    }
-    try {
-      if (t && !t.label) t.label = frame?.width && frame?.height ? `sub:${frame.width}x${frame.height}` : "subtex";
-    } catch {
-    }
-    if (anchor) {
-      const target = t;
-      if (target.defaultAnchor?.set) {
-        try {
-          target.defaultAnchor.set(anchor.x, anchor.y);
-        } catch {
-        }
-      }
-      if (target.defaultAnchor && !target.defaultAnchor.set) {
-        target.defaultAnchor.x = anchor.x;
-        target.defaultAnchor.y = anchor.y;
-      }
-      if (!target.defaultAnchor) {
-        target.defaultAnchor = { x: anchor.x, y: anchor.y };
-      }
-    }
-    try {
-      t?.updateUvs?.();
-    } catch {
-    }
-    return t;
-  }
-  function buildAtlasTextures(data, baseTex, texMap, atlasBases, ctors) {
-    const { Texture, Rectangle } = ctors;
-    try {
-      if (baseTex && !baseTex.label) baseTex.label = data?.meta?.image || "atlasBase";
-    } catch {
-    }
-    rememberBaseTex(baseTex, atlasBases);
-    for (const [k, fd] of Object.entries(data.frames)) {
-      const fr = fd.frame;
-      const rot = fd.rotated ? 2 : 0;
-      const w = fd.rotated ? fr.h : fr.w;
-      const h2 = fd.rotated ? fr.w : fr.h;
-      const frame = mkRect(Rectangle, fr.x, fr.y, w, h2);
-      const ss = fd.sourceSize || { w: fr.w, h: fr.h };
-      const orig = mkRect(Rectangle, 0, 0, ss.w, ss.h);
-      let trim = null;
-      if (fd.trimmed && fd.spriteSourceSize) {
-        const s = fd.spriteSourceSize;
-        trim = mkRect(Rectangle, s.x, s.y, s.w, s.h);
-      }
-      const t = mkSubTex(Texture, baseTex, frame, orig, trim, rot, fd.anchor || null);
-      try {
-        t.label = k;
-      } catch {
-      }
-      rememberBaseTex(t, atlasBases);
-      texMap.set(k, t);
-    }
-  }
-  var isAtlas;
-  var init_atlasToTextures = __esm({
-    "src/game/sprites/pixi/atlasToTextures.ts"() {
-      "use strict";
-      init_pixi();
-      isAtlas = (j) => j && typeof j === "object" && j.frames && j.meta && typeof j.meta.image === "string";
-    }
-  });
-
-  // src/game/gameVersion.ts
-  function fromUrls(urls) {
-    for (const url of urls) {
-      const match = url && url.match(VERSION_IN_URL);
-      if (match?.[1]) return match[1];
-    }
-    return null;
-  }
-  function fromGlobals() {
-    const root4 = pageWindow;
-    const gv = root4.gameVersion || root4.MG_gameVersion || root4.__SNAIL_SKINS_GAME_VERSION__;
-    if (!gv) return null;
-    try {
-      if (typeof gv.getVersion === "function") return gv.getVersion() ? String(gv.getVersion()) : null;
-      if (typeof gv.get === "function") return gv.get() ? String(gv.get()) : null;
-      if (typeof gv === "string") return gv;
-    } catch {
-    }
-    return null;
-  }
-  function detectGameVersion(doc) {
-    if (gameVersion) return gameVersion;
-    const d = doc ?? (typeof document !== "undefined" ? document : null);
-    const scripts = d ? Array.from(d.scripts, (s) => s.src) : [];
-    const links = d ? Array.from(d.querySelectorAll("link[href]"), (l) => l.href) : [];
-    const found = fromUrls(scripts) ?? fromGlobals() ?? fromUrls(links);
-    if (found) gameVersion = found;
-    return found;
-  }
-  var gameVersion, VERSION_IN_URL;
-  var init_gameVersion = __esm({
-    "src/game/gameVersion.ts"() {
-      "use strict";
-      init_pageContext();
-      gameVersion = null;
-      VERSION_IN_URL = /\/(?:r\/\d+\/)?version\/([^/]+)/;
-    }
-  });
-
-  // src/game/sprites/index.ts
-  function whenAtlasBundleReady() {
-    return atlasBundleReady;
-  }
-  function getAtlasBundle() {
-    return atlasBundle;
-  }
-  async function waitForGameVersion(timeoutMs = 12e3) {
-    const deadline = Date.now() + timeoutMs;
-    for (; ; ) {
-      const version = detectGameVersion();
-      if (version) return version;
-      if (Date.now() >= deadline) throw new Error("Game version not found.");
-      await sleep(120);
-    }
-  }
-  async function prefetchAtlas(base) {
-    try {
-      const manifest = await getJSON2(joinPath(base, "manifest.json"));
-      const atlasJsons = await loadAtlasJsons(base, manifest);
-      const blobs = /* @__PURE__ */ new Map();
-      for (const [path, data] of Object.entries(atlasJsons)) {
-        if (!isAtlas(data) || !Object.keys(data.frames).some(key => categoryFor(key))) continue;
-        const imgPath = relPath(path, data.meta.image);
-        if (isKtx2Path(imgPath)) continue;
-        try {
-          blobs.set(imgPath, await getBlob2(joinPath(base, imgPath)));
-        } catch {
-        }
-      }
-      return { base, atlasJsons, blobs };
-    } catch {
-      // Modern releases moved hashed KTX2 pages out of /version/.../assets.
-      // The public API supplies the same frame keys/coordinates. No whole atlas
-      // download/decompression is necessary to hide an existing GPU texture.
-      const data=await getJSON2('https://mg-api.ariedam.fr/assets/sprite-data?full=1');
-      return bundleFromSpriteData(data,base);
-    }
-  }
-  async function loadTextures(base, prefetched) {
-    const usePrefetched = prefetched && prefetched.base === base ? prefetched : null;
-    if(usePrefetched?.apiCatalog){atlasBundle=usePrefetched;atlasBundleResolve?.(atlasBundle);atlasBundleResolve=null;ctx.state.loaded=true;return;}
-    const atlasJsons = usePrefetched?.atlasJsons ?? await loadAtlasJsons(base, await getJSON2(joinPath(base, "manifest.json")));
-    atlasBundle = usePrefetched ?? { base, atlasJsons, blobs: /* @__PURE__ */ new Map() };
-    atlasBundleResolve?.(atlasBundle);
-    atlasBundleResolve = null;
-    const ctors = ctx.state.ctors;
-    if (!ctors?.Texture || !ctors?.Rectangle) throw new Error("PIXI constructors missing");
-    for (const [path, data] of Object.entries(atlasJsons)) {
-      if (!isAtlas(data) || !Object.keys(data.frames).some(key => categoryFor(key))) continue;
-      if (SKIPPED_ATLAS_PATTERNS.some((re) => re.test(path))) continue;
-      const imgPath = relPath(path, data.meta.image);
-      try {
-        let baseTex;
-        if (isKtx2Path(imgPath)) {
-          baseTex = await loadKtx2AsTexture(imgPath, ctx.state.renderer, ctors);
-        } else {
-          const blob = usePrefetched?.blobs.get(imgPath) ?? await getBlob2(joinPath(base, imgPath));
-          baseTex = ctors.Texture.from(await blobToImage(blob));
-        }
-        buildAtlasTextures(data, baseTex, ctx.state.tex, ctx.state.atlasBases, {
-          Texture: ctors.Texture,
-          Rectangle: ctors.Rectangle
-        });
-      } catch (error) {
-        console.warn("[Snail with Skins] skipping atlas (texture load failed)", { path, imgPath, error });
-      }
-    }
-    ctx.state.loaded = true;
-  }
-  function ensureDocumentReady() {
-    if (document.readyState !== "loading") return Promise.resolve();
-    return new Promise((resolve) => {
-      document.addEventListener("DOMContentLoaded", () => resolve(), { once: true });
-    });
-  }
-  async function start() {
-    if (ctx.state.started) return;
-    ctx.state.started = true;
-    let version;
-    try {
-      version = await waitForGameVersion();
-      console.info("[Snail with Skins] game version resolved", version);
-    } catch (err) {
-      console.error("[Snail with Skins] failed to resolve game version", err);
-      throw err;
-    }
-    const base = `${ctx.cfg.origin.replace(/\/$/, "")}/version/${version}/assets/`;
-    if (!prefetchPromise) prefetchPromise = prefetchAtlas(base).then(value=>({value}),error=>({error}));
-    const { app, renderer: resolvedRenderer, version: pixiVersion } = await resolvePixiFast(hooks);
-    await ensureDocumentReady();
-    const renderer = resolvedRenderer || app?.renderer || app?.render || null;
-    ctx.state.ctors = await waitForCtors(app, renderer);
-    ctx.state.app = hooks.app || app;
-    ctx.state.renderer = renderer;
-    ctx.state.version = pixiVersion ?? version;
-    ctx.state.base = base;
-    watchRendererHealth(ctx.state, hooks);
-    pageWindow.__SNAIL_SKINS_SPRITE_STATE__ = ctx.state;
-    const prefetched=await prefetchPromise;
-    if(prefetched.error){prefetchPromise=null;throw prefetched.error;}
-    await loadTextures(ctx.state.base,prefetched.value);
-    console.log("[Snail with Skins] ready", {
-      version: ctx.state.version,
-      pixi: version,
-      textures: ctx.state.tex.size
-    });
-  }
-  async function startWithRetry() {
-    let retryDelay = 5e3;
-    for (; ; ) {
-      try {
-        await start();
-        return;
-      } catch (err) {
-        console.error("[Snail with Skins] failed, retrying", err);
-        pageWindow.dispatchEvent(new pageWindow.CustomEvent('snail-with-skins:load-error',{detail:{message:err.message || String(err)}}));
-        ctx.state.started = false;
-        await sleep(retryDelay);retryDelay=Math.min(30000,retryDelay*2);
-      }
-    }
-  }
-  var ctx, hooks, prefetchPromise, atlasBundle, atlasBundleResolve, atlasBundleReady, SKIPPED_ATLAS_PATTERNS;
-  var init_sprites = __esm({
-    "src/game/sprites/index.ts"() {
-      "use strict";
-      init_pageContext();
-      init_context();
-      init_hooks();
-      init_resolvePixi();
-      init_rendererHealth();
-      init_async();
-      init_assetFetcher();
-      init_atlasToTextures();
-      init_path();
-      init_gameVersion();
-      ctx = spriteContext;
-      hooks = createPixiHooks();
-      setPixiHooks(hooks);
-      prefetchPromise = null;
-      atlasBundle = null;
-      atlasBundleResolve = null;
-      atlasBundleReady = new Promise((resolve) => {
-        atlasBundleResolve = resolve;
-      });
-      SKIPPED_ATLAS_PATTERNS = [/(^|\/)weather(-\d+x)?\.json$/i];
-      void startWithRetry();
-    }
-  });
-
-
-const APP_NAME = 'Snail with Skins';
-const CONFIG_KEY = 'snail-with-skins.v1';
-const DEFAULT_RULE = Object.freeze({ hidden:false });
-const CATEGORIES = ['plant', 'mutation', 'mutation-overlay'];
-const ownKey = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
-const copy = value => JSON.parse(JSON.stringify(value));
-function categoryFor(key) {
-  const parts = String(key).split('/').filter(Boolean);
-  if (['sprite','sprites'].includes(parts[0])) parts.shift();
-  if (['plant','tall-plant','crop'].includes(parts[0])) return 'plant';
-  return ['mutation','mutation-overlay'].includes(parts[0]) ? parts[0] : null;
-}
-function objectFor(key) {
-  return String(key).replace(/[_-]\d{1,6}(?=(?:\.[a-z0-9]+)?$)/i, '');
-}
-function newConfig() { return { version:1, enabled:true, groups:{}, objects:{}, frames:{} }; }
-function validRule(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('잘못된 스킨 설정입니다.');
-  const rule = {};
-  if (ownKey(raw,'hidden')) {
-    if (typeof raw.hidden !== 'boolean') throw Error('숨기기 값이 잘못되었습니다.');
-    rule.hidden = raw.hidden;
-  }
-  // Prior releases also saved opacity, scale and uploaded image IDs.
-  return rule;
-}
-function readConfig(raw) {
-  const out = newConfig();
-  if (!raw || raw.version !== 1 || typeof raw.enabled !== 'boolean') throw Error('지원하지 않는 설정입니다.');
-  out.enabled = raw.enabled;
-  for (const scope of ['groups','objects','frames']) {
-    if (!raw[scope] || typeof raw[scope] !== 'object' || Array.isArray(raw[scope])) throw Error('설정 목록이 잘못되었습니다.');
-    for (const [key,value] of Object.entries(raw[scope])) {
-      if (scope === 'groups' ? !CATEGORIES.includes(key) : !categoryFor(key)) continue;
-      const rule=validRule(value);
-      if(ownKey(rule,'hidden'))Object.defineProperty(out[scope],key,{value:rule,enumerable:true,configurable:true,writable:true});
-    }
-  }
-  return out;
-}
-function resolveRule(config, frameKey) {
-  const category = categoryFor(frameKey);
-  if (!category || !config.enabled) return { ...DEFAULT_RULE };
-  return { ...DEFAULT_RULE, ...config.groups[category], ...config.objects[objectFor(frameKey)], ...config.frames[frameKey] };
-}
-function rectOf(texture) { return texture?.frame ?? texture?._frame; }
-function sourceOfTexture(texture) { return texture?.source ?? texture?._source ?? texture?.baseTexture; }
-function rectSignature(rect) { return rect && [rect.x,rect.y,rect.width,rect.height].join('|'); }
-function atlasName(value) {
-  const name=String(value || '').split(/[?#]/)[0].split('/').pop().replace(/\.(?:png|webp|ktx2|jpg|json)$/i,'').toLowerCase();
-  return /^(sprites-\d+)(?:\.|$)/.exec(name)?.[1] || name;
-}
-function atlasHints(source) {
-  return [source?.label,source?.cacheId,source?.resource?.url,source?.resource?.src,source?.resource?._url,source?.resource?.source?.src,source?.resource?.src,source?.source?.src,...(source?.textureCacheIds || [])].map(atlasName).filter(Boolean);
-}
-function assignTextureSource(texture, source) {
-  try { texture.source = source; } catch (_) {}
-  if (sourceOfTexture(texture) === source) return true;
-  for (const field of ['_source','baseTexture','_baseTexture']) {
-    try { texture[field] = source; } catch (_) {}
-    if (sourceOfTexture(texture) === source) return true;
-  }
-  return false;
-}
-function updateTexture(texture) {
-  texture.updateUvs?.();
-  texture.update?.();
-  texture.emit?.('update', texture);
-}
-function patchTexture(texture, source, canvas, scale) {
-  const frame = rectOf(texture);
-  if (!frame || !source) return null;
-  const snapshot = { texture, source:sourceOfTexture(texture), frame:{...frame}, orig:texture.orig && {...texture.orig}, trim:texture.trim && {...texture.trim}, rotate:texture.rotate, dynamic:texture.dynamic };
-  if (!assignTextureSource(texture,source)) throw Error('게임 텍스처를 변경할 수 없습니다.');
-  try {
-    frame.x=0; frame.y=0; frame.width=canvas.width; frame.height=canvas.height;
-    // Scale the logical bounds as well, so enlarging does not crop the image.
-    if (texture.orig) {
-      texture.orig.width = snapshot.orig.width * scale;
-      texture.orig.height = snapshot.orig.height * scale;
-    }
-    if (texture.trim) {
-      texture.trim.x = snapshot.trim.x * scale; texture.trim.y = snapshot.trim.y * scale;
-      texture.trim.width=canvas.width; texture.trim.height=canvas.height;
-    }
-    texture.rotate=0;
-    texture.dynamic=true;
-    updateTexture(texture);
-    return snapshot;
-  } catch (error) { restoreTexture(snapshot); throw error; }
-}
-function restoreTexture(snapshot) {
-  const {texture,source,frame,orig,trim,rotate,dynamic} = snapshot;
-  if (texture.destroyed) return;
-  if (!assignTextureSource(texture,source)) throw Error('원본 텍스처 복구에 실패했습니다.');
-  Object.assign(rectOf(texture),frame);
-  if (orig && texture.orig) Object.assign(texture.orig,orig);
-  if (trim && texture.trim) Object.assign(texture.trim,trim);
-  texture.rotate=rotate;
-  updateTexture(texture);
-  texture.dynamic=dynamic;
-}
-function targetsFrom(bundle) {
-  const targets = new Map();
-  for (const [path,data] of Object.entries(bundle.atlasJsons)) {
-    for (const [key,fd] of Object.entries(data?.frames || {})) {
-      if (!categoryFor(key) || !(fd.frame?.w>0 && fd.frame?.h>0)) continue;
-      const fr=fd.frame;
-      targets.set(key,{key,object:objectFor(key),category:categoryFor(key),atlas:atlasName(data.meta.image),width:fr.w,height:fr.h,apiImage:fd.apiImage || '',rect:{x:fr.x,y:fr.y,width:fd.rotated?fr.h:fr.w,height:fd.rotated?fr.w:fr.h}});
-    }
-  }
-  return targets;
-}
-function bundleFromSpriteData(data,base) {
-  if(!data || !Array.isArray(data.categories))throw Error('최신 이미지 목록 형식 오류');
-  const version=String(base).match(/\/version\/([^/]+)\//)?.[1],apiVersion=String(data.baseUrl || '').match(/\/version\/([^/]+)\//)?.[1];
-  if(version&&apiVersion&&version!==apiVersion)throw Error('게임과 이미지 API 버전이 달라 갱신을 기다립니다.');
-  const atlasJsons={};let count=0;
-  for(const group of data.categories)for(const item of Array.isArray(group.items)?group.items:[]) {
-    const key=item.key || item.id,fr=item.frame;
-    if(typeof key!=='string'||!categoryFor(key)||!fr||![fr.x,fr.y,fr.w,fr.h].every(Number.isFinite)||fr.x<0||fr.y<0||fr.w<=0||fr.h<=0||fr.w>32768||fr.h>32768)continue;
-    let url;try{url=new URL(item.url);if(url.protocol!=='https:'||!['magicgarden.gg','mg-api.ariedam.fr'].includes(url.hostname))continue;}catch{continue;}
-    const path=url.pathname.split('/').pop()+'.json';
-    if(!atlasJsons[path])atlasJsons[path]={frames:{},meta:{image:url.href}};
-    const cat=typeof item.cat==='string'?item.cat:group.cat,name=typeof item.name==='string'?item.name:key.split('/').pop();
-    atlasJsons[path].frames[key]={...item,frame:{...fr},apiImage:`https://mg-api.ariedam.fr/assets/sprites/${encodeURIComponent(cat)}/${encodeURIComponent(name)}.png${apiVersion?`?v=${encodeURIComponent(apiVersion)}`:''}`};
-    if(++count>20000)throw Error('이미지 목록이 너무 큽니다.');
-  }
-  if(!count)throw Error('최신 API에서 작물·변이 이미지를 찾지 못했습니다.');
-  return {base,atlasJsons,blobs:new Map(),apiCatalog:true};
-}
-function createMatcher(targets, cachedTextures, snapshots = new Map()) {
-  const identities=new Map(), byRect=new Map(), sourceAtlases=new Map();
-  for (const target of targets.values()) {
-    const texture=cachedTextures.get(target.key);
-    if (texture) {
-      identities.set(texture,target);
-      const source=snapshots.get(texture)?.source ?? sourceOfTexture(texture);
-      if (source) {
-        if (!sourceAtlases.has(source)) sourceAtlases.set(source,new Set());
-        sourceAtlases.get(source).add(target.atlas);
-      }
-    }
-    const sig=rectSignature(target.rect);
-    if (!byRect.has(sig)) byRect.set(sig,[]);
-    byRect.get(sig).push(target);
-  }
-  return texture => {
-    if (identities.has(texture)) return identities.get(texture);
-    const label=texture?.label;
-    if (targets.has(label)) return targets.get(label);
-    const original=snapshots.get(texture);
-    const source=original?.source ?? sourceOfTexture(texture);
-    const names=new Set([...(sourceAtlases.get(source) || []),...atlasHints(source)]);
-    const matches=(byRect.get(rectSignature(original?.frame ?? rectOf(texture))) || []).filter(t=>names.has(t.atlas));
-    // Never guess from rectangle alone: pets/decor may use the same coordinates.
-    return matches.length===1 ? matches[0] : null;
-  };
-}
-// Keep pure configuration and texture operations directly testable in Node.
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports={newConfig,readConfig,resolveRule,categoryFor,objectFor,createMatcher,patchTexture,restoreTexture,bundleFromSpriteData,targetsFrom,atlasName};
-} else {
-  void bootSkins();
-}
-
-async function bootSkins() {
-  const root=typeof unsafeWindow!=='undefined' && unsafeWindow ? unsafeWindow : window;
-  if (root.__SNAIL_WITH_SKINS__) return;
-  const api={version:'1.0.0'};
-  root.__SNAIL_WITH_SKINS__=api;
-  let config=newConfig(), targets=new Map(), selectedCategory='plant';
-  let ui, lastRenderer, revision=0, work=Promise.resolve(), applying=false;
-  const snapshots=new Map(),appliedNodes=new Set(),hiddenBaked=new Map();
-  let hiddenFrames=new Set(),transparent=null,catalog=null,plantRanks=new Map(),mutationOrder=[];
-  let status='게임과 이미지 목록을 기다리는 중…', error='', cacheNotice='';
-  try { const stored=localStorage.getItem(CONFIG_KEY); if (stored) config=readConfig(JSON.parse(stored)); }
-  catch (e) { error=`저장된 설정을 불러오지 못했습니다: ${e.message}`; }
-  root.addEventListener('snail-with-skins:load-error',event=>{status='게임 이미지 연결 재시도 대기';report(Error(event.detail?.message || '이미지 연결 실패'));});
-  init_sprites();
-  // Frames can be decoded before the sprite bridge finishes its atlas pass.
-  api.ready=false;
-  api.getConfig=()=>copy(config);
-  api.setEnabled=on=>{config.enabled=!!on;change();render();return work;};
-  api.refresh=()=>queueApply();
-  let panelOpen=false,publishedEnabled=config.enabled;
-  api.setPanelOpen=on=>{panelOpen=!!on;if(ui){ui.panel.hidden=!panelOpen;if(panelOpen)render();}};
-  root.dispatchEvent(new Event('snail-with-skins:config-change'));
-  api.setCatalog=(data,orderedPlants)=>{
-    if(!data?.plants||data===catalog)return;
-    catalog=data;
-    plantRanks=new Map();
-    for(const [rank,id] of orderedPlants.entries()) {
-      const item=data.plants[id];
-      for(const url of [item?.crop?.sprite,item?.plant?.sprite,item?.plant?.immatureSprite,item?.plant?.activeState?.sprite]) {
-        if(!url)continue;
-        const frame=url.split('/').pop().split('?')[0].replace(/\.png$/i,'');
-        if(!plantRanks.has(frame))plantRanks.set(frame,rank);
-      }
-    }
-    mutationOrder=[...new Set(['Gold','Rainbow',...(data.enums?.mutationTierOrder || []),...Object.keys(data.mutations || {})])].reverse();
-    if(ui&&!ui.panel.hidden)render();
-  };
-  function save() {
-    try { localStorage.setItem(CONFIG_KEY,JSON.stringify(config)); }
-    catch (e) { throw Error(`설정을 저장하지 못했습니다: ${e.message}`); }
-  }
-  function change() {
-    if(publishedEnabled!==config.enabled){publishedEnabled=config.enabled;root.dispatchEvent(new Event('snail-with-skins:config-change'));}
-    revision++;
-    try { save(); } catch (e) { report(e); }
-    queueApply();
-  }
-  function report(e) { error=e.message || String(e); renderStatus(); console.warn(`[${APP_NAME}]`,e); }
-  function queueApply() {
-    const version=revision;
-    work=work.then(()=>applyAll(version)).catch(report);
-    return work;
-  }
-  function cacheTexture(key) {
-    const Texture=getSpriteState().ctors?.Texture;
-    try { const t=Texture?.from(key); if (t && t!==Texture.EMPTY && rectOf(t)) return t; } catch (_) {}
-    for (const cache of [root.PIXI?.Assets,root.PIXI?.Cache]) {
-      try { const t=cache?.get?.(key); if (t && rectOf(t)) return t; } catch (_) {}
-    }
-    return null;
-  }
-  function walkSprites() {
-    const state=getSpriteState(), nodes=[], seen=new Set();
-    const stack=[state.app?.stage,state.renderer?.lastObjectRendered,state.renderer?.stage];
-    while (stack.length && seen.size<40000) {
-      const node=stack.pop();
-      if (!node || seen.has(node) || node.destroyed) continue;
-      seen.add(node);
-      if (node.texture && rectOf(node.texture)) nodes.push(node);
-      if (Array.isArray(node.children)) for (const child of node.children) stack.push(child);
-    }
-    return nodes;
-  }
-  function poke(node) {
-    if (!node || node.destroyed) return;
-    try {
-      const t=node.texture, empty=getSpriteState().ctors?.Texture?.EMPTY;
-      if (empty && t && t!==empty) {node.texture=empty;node.texture=t;}
-      else node.onViewUpdate?.();
-    } catch (_) {}
-  }
-  function renderCache() {
-    const state=getSpriteState();
-    return [getPixiApp(),state.app,state.renderer].find(holder=>holder?.renderTextureCache)?.renderTextureCache;
-  }
-  function rebake() {
-    const cache=renderCache(),update=cache?.rebakeAll || cache?.evictIdleAndRebake;
-    if(typeof update==='function'){update.call(cache);cacheNotice='';}
-    else cacheNotice='합성된 이미지의 갱신이 늦을 수 있습니다.';
-  }
-  function applyBakedColors(nodes) {
-    const colors=['Gold','Rainbow'].filter(id=>resolveRule(config,'sprite/mutation/'+id).hidden);
-    const textures=new Set();
-    if(colors.length)for(const entry of renderCache()?.snapshotEntries?.() || []) {
-      const match=/^sprite\/(?:plant|tall-plant|crop)\/[^,]+-([a-z,]+)$/i.exec(entry.key);
-      if(match && match[1].split(',').some(id=>colors.includes(id)))textures.add(entry.texture);
-    }
-    const activeNodes=new Set(nodes);
-    for(const [node,visible] of hiddenBaked)if(node.destroyed||!activeNodes.has(node)||!textures.has(node.texture)){
-      if(!node.destroyed)node.visible=visible;
-      hiddenBaked.delete(node);
-    }
-    for(const node of nodes)if(textures.has(node.texture)){
-      if(!hiddenBaked.has(node))hiddenBaked.set(node,node.visible);
-      node.visible=false;
-    }
-  }
-  function restoreAll() {
-    const failed=[];
-    for (const [texture,snapshot] of snapshots) {
-      try { restoreTexture(snapshot);snapshots.delete(texture); } catch (e) {failed.push(e);}
-    }
-    for (const node of appliedNodes) poke(node);
-    appliedNodes.clear();
-    if (failed.length) throw failed[0];
-    for(const [node,visible] of hiddenBaked)if(!node.destroyed)node.visible=visible;
-    hiddenBaked.clear();
-    api.appliedTextures=0;
-    transparent?.destroy?.(true);transparent=null;
-  }
-  async function applyAll(version) {
-    if (!api.ready || version!==revision) return;
-    applying=true;error='';renderStatus();
-    try {
-      restoreAll();
-      if(!config.enabled){rebake();status='전체 적용 OFF · 원래 모습으로 표시합니다.';return;}
-      hiddenFrames=new Set([...targets.keys()].filter(key=>resolveRule(config,key).hidden));
-      if(hiddenFrames.size) {
-        const canvas=document.createElement('canvas');canvas.width=canvas.height=1;
-        transparent=getSpriteState().ctors.Texture.from(canvas);
-      }
-      // Restore the baked images even when the last hidden frame was cleared.
-      status='전체 적용 ON · 숨김 적용 0개';
-      const updated=applyDiscovered();if(!updated)rebake();
-    } finally {applying=false;renderStatus();}
-  }
-  function applyDiscovered() {
-    if(!config.enabled)return false;
-    if(!hiddenFrames.size&&!resolveRule(config,'sprite/mutation/Gold').hidden&&!resolveRule(config,'sprite/mutation/Rainbow').hidden)return false;
-    const nodes=walkSprites(),cached=new Map();
-    for(const key of hiddenFrames){const texture=cacheTexture(key);if(texture)cached.set(key,texture);}
-    const match=createMatcher(targets,cached,snapshots);
-    const candidates=new Set([...cached.values(),...nodes.map(n=>n.texture)]);
-    const catalogTextures=new Set(getSpriteState().tex.values());
-    let changed=false;
-    for(const texture of candidates) {
-      if(snapshots.has(texture)||catalogTextures.has(texture)||texture.destroyed)continue;
-      const target=match(texture);
-      if(!target||!hiddenFrames.has(target.key)||!transparent)continue;
-      const snapshot=patchTexture(texture,sourceOfTexture(transparent),{width:1,height:1},1);
-      if(snapshot){snapshots.set(texture,snapshot);changed=true;}
-    }
-    for(const node of nodes)if(snapshots.has(node.texture)){if(!appliedNodes.has(node))poke(node);appliedNodes.add(node);}
-    for(const node of appliedNodes)if(node.destroyed||!node.parent)appliedNodes.delete(node);
-    for(const texture of snapshots.keys())if(texture.destroyed)snapshots.delete(texture);
-    if(changed)rebake();
-    applyBakedColors(nodes);
-    api.appliedTextures=snapshots.size+hiddenBaked.size;
-    status='전체 적용 ON · 숨김 적용 '+api.appliedTextures+'개';
-    renderStatus();return changed;
-  }
-  async function connect() {
-    try {
-      status='게임 이미지 목록을 불러오는 중…';renderStatus();
-      const bundle=await whenAtlasBundleReady();
-      // Atlas metadata is published before its textures finish loading.
-      while (!getSpriteState().loaded) await new Promise(r=>setTimeout(r,150));
-      targets=targetsFrom(bundle);
-      if (!targets.size) throw Error('지원하는 Plant / Mutation 이미지를 찾지 못했습니다.');
-      api.ready=true;api.targetCount=targets.size;lastRenderer=getSpriteState().renderer;
-      render();await queueApply();
-    } catch(e) {report(e);}
-  }
-  await new Promise(resolve=>{if (document.body) resolve();else document.addEventListener('DOMContentLoaded',resolve,{once:true});});
-  mountUI();
-  void connect();
-  setInterval(()=>{
-    if (!api.ready || applying) return;
-    const current=getSpriteState().renderer;
-    if (current && current!==lastRenderer) {
-      lastRenderer=current;revision++;queueApply();
-    } else {
-      try {applyDiscovered();} catch(e) {report(e);}
-    }
-  },1500);
-
-  function element(tag,text,className) {
-    const el=document.createElement(tag);if (text!==undefined) el.textContent=text;if (className) el.className=className;return el;
-  }
-  function button(text,fn,className) {
-    const el=element('button',text,className);el.type='button';
-    el.onclick=()=>Promise.resolve().then(fn).catch(report);return el;
-  }
-  function mountUI() {
-    const host=element('div');host.id='snail-with-skins';document.body.append(host);
-    const shadow=host.attachShadow({mode:'open'});
-    const style=element('style');style.textContent=SKINS_CSS;shadow.append(style);
-
-    const panel=element('section',undefined,'panel');panel.hidden=!panelOpen;panel.setAttribute('aria-label',APP_NAME);
-    const header=element('header');header.append(element('strong',APP_NAME),button('닫기',()=>api.setPanelOpen(false)));
-    const toggle=button('',()=>api.setEnabled(!config.enabled),'master');toggle.setAttribute('role','switch');
-    const tabs=element('nav');
-    for (const c of CATEGORIES) tabs.append(button(c==='plant'?'작물':c==='mutation'?'변이':'변이 효과',()=>{selectedCategory=c;list.scrollTop=0;render();}));
-    const global=element('div',undefined,'global'),list=element('div',undefined,'list');
-    const statusEl=element('div',undefined,'status');statusEl.setAttribute('role','status');statusEl.setAttribute('aria-live','polite');
-    const footer=element('footer');footer.append(button('다시 적용',()=>{revision++;queueApply();}),button('전체 설정 초기화',()=>{
-      if (!window.confirm('전체 스킨 설정을 초기화할까요?')) return;
-      config=newConfig();change();render();
-    }));
-    panel.append(header,toggle,tabs,global,list,statusEl,footer);shadow.append(panel);
-    ui={host,shadow,panel,toggle,tabs,global,list,statusEl};
-    enableDrag(panel,header);render();
-    shadow.addEventListener('keydown',event=>{if (event.key==='Escape') {api.setPanelOpen(false);document.querySelector('#snail-in-cherry')?.shadowRoot?.querySelector('.menu-link')?.focus();}});
-  }
-  function renderStatus() {
-    if (!ui) return;
-    ui.statusEl.textContent=[error,applying?'변경 사항을 적용하는 중…':status,cacheNotice].filter(Boolean).join('\n');
-    ui.statusEl.classList.toggle('error',!!error);
-    ui.toggle.textContent=`전체 적용 ${config.enabled?'ON':'OFF'}`;
-    ui.toggle.setAttribute('aria-checked',String(config.enabled));
-    ui.toggle.classList.toggle('on',config.enabled);
-
-  }
-  function enableDrag(panel,header) {
-    let position=null,drag=null;
-    function place() {
-      if(panel.hidden)return;
-      const rect=panel.getBoundingClientRect(),p=position || {left:innerWidth-rect.width-12,top:12};
-      panel.style.left=Math.max(8,Math.min(innerWidth-rect.width-8,p.left))+'px';
-      panel.style.top=Math.max(8,Math.min(innerHeight-rect.height-8,p.top))+'px';
-    }
-    header.onpointerdown=event=>{
-      if(event.button!==0||event.target.closest('button'))return;
-      const rect=panel.getBoundingClientRect();
-      drag={id:event.pointerId,x:event.clientX-rect.left,y:event.clientY-rect.top};
-      header.setPointerCapture(event.pointerId);
-    };
-    header.onpointermove=event=>{
-      if(!drag||event.pointerId!==drag.id)return;
-      position={left:event.clientX-drag.x,top:event.clientY-drag.y};place();
-    };
-    for(const type of ['pointerup','pointercancel','lostpointercapture'])header.addEventListener(type,()=>{drag=null;});
-    window.addEventListener('resize',place);ui.place=place;
-  }
-  const imageName=key=>key.split('/').pop().replace(/[_-]\d+$/,'');
-  function previews() {
-    const entries=new Map();
-    for(const target of targets.values())if(target.category===selectedCategory) {
-      if(!entries.has(target.object))entries.set(target.object,[]);
-      entries.get(target.object).push(target);
-    }
-    if(selectedCategory==='mutation')for(const id of ['Gold','Rainbow'])entries.set('sprite/mutation/'+id,[]);
-    const rank=key=>{
-      const art=imageName(key);
-      if(selectedCategory==='plant')return plantRanks.get(art)??Infinity;
-      const id=art.replace(/(?:TallPlant|Ground)$/,'').replace('Amberlit','Ambershine');
-      const index=mutationOrder.indexOf(id);return index<0?Infinity:index;
-    };
-    return [...entries].sort(([a],[b])=>rank(a)-rank(b)||a.localeCompare(b,undefined,{numeric:true}));
-  }
-  function renderList(entries,updateGroup) {
-    ui.list.replaceChildren();
-    if(!api.ready){ui.list.append(element('p','게임 이미지 대기 중…','hint'));return;}
-    const enabled={...config,enabled:true};
-    for(const [key,frames] of previews()) {
-      const id=imageName(key),label=catalog?.mutations?.[id]?.name || id;
-      const colorImage=['Gold','Rainbow'].includes(id)?'https://mg-api.ariedam.fr/assets/sprites/ui/Mutation'+id+'.png':'';
-      const imageUrl=frames.find(frame=>frame.apiImage)?.apiImage || catalog?.mutations?.[id]?.sprite || colorImage ||
-        'https://mg-api.ariedam.fr/assets/sprites/'+(selectedCategory==='plant'?'plants':'mutations')+'/'+encodeURIComponent(id)+'.png';
-      const hidden=(frames.length?frames:[{key}]).every(frame=>resolveRule(enabled,frame.key).hidden);
-      const control=button('',()=>{
-        const next=control.getAttribute('aria-pressed')!=='true';
-        config.objects[key]={hidden:next};
-        for(const frame of frames)delete config.frames[frame.key];
-        change();updateGroup();
-        control.classList.toggle('selected',next);
-        control.setAttribute('aria-pressed',String(next));
-      },hidden?'selected':'');
-      control.setAttribute('aria-label',label+' 숨기기');
-      control.setAttribute('aria-pressed',String(hidden));
-      control.title=label;
-      const img=element('img');img.src=imageUrl;img.alt=label;img.loading='lazy';
-      img.onerror=()=>{img.replaceWith(element('span',label,'missing-image'));};
-      control.append(img);ui.list.append(control);
-    }
-  }
-  function render() {
-    if(!ui)return;
-    [...ui.tabs.children].forEach((node,i)=>{
-      const active=CATEGORIES[i]===selectedCategory;
-      node.classList.toggle('selected',active);node.setAttribute('aria-pressed',String(active));
-    });
-    const check=element('input');check.type='checkbox';
-    const entries=previews();
-    const total=entries.flatMap(([key,frames])=>frames.length?frames.map(frame=>frame.key):[key]);
-    const updateGroup=()=>{
-      const enabled={...config,enabled:true};
-      const hidden=total.filter(key=>resolveRule(enabled,key).hidden).length;
-      check.checked=total.length>0 && hidden===total.length;
-      check.indeterminate=hidden>0 && !check.checked;
-    };
-    updateGroup();
-    check.onchange=()=>{
-      config.groups[selectedCategory]={hidden:check.checked};
-      for(const [key,frames] of entries){delete config.objects[key];for(const frame of frames)delete config.frames[frame.key];}
-      change();render();
-    };
-    const label=element('label',undefined,'check');label.append(check,'이 범주 모두 숨기기');
-    ui.global.replaceChildren(label);
-    if(selectedCategory==='mutation')ui.global.append(element('p','Gold·Rainbow는 해당 변이 작물 전체를 숨깁니다.','hint'));
-    renderList(entries,updateGroup);renderStatus();ui.place();
-  }
-}
-
-const SKINS_CSS = `
-:host{all:initial;font:13px/1.4 system-ui,sans-serif;color:#e8ecf1;position:fixed;right:12px;bottom:12px;z-index:2147483646;color-scheme:dark}
-*{box-sizing:border-box}[hidden]{display:none!important}
-button,input{font:inherit;color:inherit}button{cursor:pointer;border:1px solid #ffffff2b;border-radius:5px;padding:5px 8px;background:#ffffff0a}button:hover{background:#ffffff1a}button:focus-visible,input:focus-visible{outline:2px solid #b5e79f;outline-offset:2px}
-.panel{position:fixed;width:min(450px,calc(100vw - 16px));max-height:calc(100dvh - 16px);display:flex;flex-direction:column;gap:8px;overflow:auto;background:#242b25;border:1px solid #ffffff2b;border-radius:8px;padding:10px;box-shadow:0 12px 42px #0008}
-header{display:flex;align-items:center;justify-content:space-between;cursor:move;touch-action:none;user-select:none}header strong{font-size:14px}
-.master.on,.selected{background:#42674b;border-color:#98c8a5}nav,footer{display:flex;gap:6px;flex-wrap:wrap}
-.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(47px,1fr));gap:5px;max-height:min(52dvh,380px);overflow:auto;padding:3px}
-.list button{display:grid;place-items:center;aspect-ratio:1;padding:3px;position:relative;min-width:0}.list button.selected:after{content:'✓';position:absolute;right:3px;bottom:0;color:#d6ffd8}
-.list img{width:100%;height:38px;object-fit:contain;image-rendering:pixelated}.missing-image{font-size:8px;overflow-wrap:anywhere}
-.hint,.status{color:#b8c5b9;font-size:11px}.status.error{color:#ffc1ab}.status{white-space:pre-line}.check{display:flex;align-items:center;gap:6px}
-`;
-
-})();
-
-}
-// END embedded Snail with Skins
