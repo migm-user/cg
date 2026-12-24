@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.12.4
+// @version      1.12.5
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·단축키·설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.12.4', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.12.5', KEY = 'snail-in-cherry.settings.v1';
   // 각 모드의 화면 요소 ID와 고정 다운로드 주소를 등록합니다.
   const RECOMMENDED_MODS = [
     {name:'Original Snail',description:'편의성 모드, 항상 표시',hostId:'snail-in-cherry',url:'https://raw.githubusercontent.com/migm-user/cg/main/Original%20Snail.user.js'},
@@ -2998,14 +2998,16 @@
       goals.append(el('summary',{},uiIcon('tools',16),'완료 조건 설정',goalSummary,uiIcon('down',13)));
       for(const [key,details] of [['cropsOpen',crops],['goalsOpen',goals]])details.addEventListener('toggle',()=>{if(!details.isConnected)return;settings.cropManager[key]=details.open;save();placeWindow(cropPanel,cropPanelPosition);});
       const conditions=el('div',{class:'category-body'}),checks=new Map();
+      const incompleteLabel='미완료 작물 수확 보호',preservedLabel='보존된 작물 수확 보호';
       const protection=switchFor(options.protectHarvest,value=>{
         settings.cropManager.protectHarvest=value;
-        report(`수확 보호 ${value?'On':'Off'}`);
-      },'미완료 열매 수확 보호');
-      const harvestPreserved=switchFor(options.harvestPreserved,value=>{
-        settings.cropManager.harvestPreserved=value;
-        report(`보존된 작물 수확 ${value?'On':'Off'}`);
-      },'보존된 작물 수확');
+        report(`${incompleteLabel} ${value?'On':'Off'}`);
+      },incompleteLabel);
+      // Existing backups store permission to harvest, the inverse of protection.
+      const preservedProtection=switchFor(!options.harvestPreserved,value=>{
+        settings.cropManager.harvestPreserved=!value;
+        report(`${preservedLabel} ${value?'On':'Off'}`);
+      },preservedLabel);
       for(const [name,ids] of [['색 변이',['Rainbow','Gold']],['기상',['Thundercharged','Thunderstruck','Wet','Chilled','Frozen']],['달 변이',['Ambercharged','Ambershine','Dawncharged','Dawnlit']]]) {
         const group=el('div',{class:'goal-options'});
         for(const id of ids) {
@@ -3024,17 +3026,17 @@
       const harvest=button('완료 작물 모두 수확',harvestCompletedCrops,'primary');
       const stop=el('div',{class:'pot-actions',hidden:true},button('작물 수확 중지',stopCurrentJob,'crop-stop'));
       harvest.prepend(uiIcon('basket',16));
-      const switches=el('div',{class:'harvest-switches'},row('미완료 열매 수확 보호',protection),row('보존된 작물 수확',harvestPreserved));
+      const switches=el('div',{class:'harvest-switches'},row(incompleteLabel,protection),row(preservedLabel,preservedProtection));
       switches.firstChild.title='대상 작물에 적용됩니다.';
-      switches.lastChild.title='끄면 대상 작물의 보존 열매는 직접 수확과 일괄 수확에서 제외됩니다.';
+      switches.lastChild.title='켜면 대상 작물의 보존 열매는 직접 수확과 일괄 수확에서 제외됩니다.';
       root.append(el('div',{class:'harvest-overview'},total,harvest),notice,stop,stats,crops,goals,switches);
-      cropContent.append(root);cropManagerUI={root,stats,total,notice,crops,goals,cropSummary,goalSummary,choices,sortButtons,checks,size,protection,harvestPreserved,harvest,stop,choiceSignature:'',resultSignature:''};
+      cropContent.append(root);cropManagerUI={root,stats,total,notice,crops,goals,cropSummary,goalSummary,choices,sortButtons,checks,size,protection,preservedProtection,harvest,stop,choiceSignature:'',resultSignature:''};
     }
     const ui=cropManagerUI;
     ui.harvest.disabled=!!running;
     ui.stop.hidden=running?.kind!=='cropHarvest';
     ui.protection.querySelector('input').checked=options.protectHarvest;
-    ui.harvestPreserved.querySelector('input').checked=options.harvestPreserved;
+    ui.preservedProtection.querySelector('input').checked=!options.harvestPreserved;
     let data=null;try{data=game.data();}catch{}
     if(ui.availableRevision!==cropRevision || ui.availableCatalog!==catalog) {
       const available=new Set(Object.keys(catalog.plants || {}).filter(id=>catalog.plants[id]?.crop));
