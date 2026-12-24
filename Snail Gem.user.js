@@ -2,7 +2,7 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.2.1
+// @version      1.2.3
 // @description  내 밭의 샤드·크리스탈 위치별 자동 보충, 전체 설치 및 회수, Anti-AFK 백그라운드 접속 유지
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -11,6 +11,7 @@
 // @run-at       document-start
 // @inject-into  page
 // @grant        unsafeWindow
+// @grant        GM_info
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
@@ -20,6 +21,7 @@
 
 (function () {
   'use strict';
+  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.2.3';
   const clone = value => JSON.parse(JSON.stringify(value));
   const finite = Number.isFinite;
   const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
@@ -742,6 +744,8 @@
     header{padding:14px 18px;background:#25362f;border-bottom:1px solid var(--line);user-select:none;touch-action:none;cursor:grab}
     .brand{font-size:19px;letter-spacing:-.3px;font-weight:700;gap:7px}
     .brand span:first-child{font-size:22px}
+    .app-name{display:flex;align-items:baseline;gap:7px;white-space:nowrap}
+    .version{font-size:12px;font-weight:500;color:var(--soft);letter-spacing:0}
     .badge{font-size:12px;color:var(--mint);background:#163329;border-radius:20px;padding:4px 10px}
     .badge.off{color:#ffd198;background:#483b30}
     .close{padding:0;width:32px;height:32px;flex:none;border:0;background:none;font:24px/1 system-ui;color:var(--soft)}
@@ -810,6 +814,7 @@
       .cell[data-key="W0"]{scroll-snap-align:start}.cell[data-key="W22"]{scroll-snap-align:end}
       .mobile{display:flex;gap:5px}.mobile button{padding:3px 10px;font-size:12px}
       header{gap:5px;padding:10px}.brand{font-size:16px;gap:4px}.brand span:first-child{font-size:18px}
+      .app-name{flex-direction:column;gap:0;line-height:1.25}.version{font-size:11px}
       .actions{gap:5px}.manage{padding:5px 8px}.badge{padding:3px 6px;font-size:11px}
       .stats,.legend{gap:7px;font-size:11px}.legend{width:100%}
       .dialog{padding:12px}.choice b{font-size:12px}footer{padding:8px 10px}
@@ -1076,6 +1081,7 @@
   }
   function mount(){
     const host=el('div');host.id='snail-gem';
+    host.dataset.snailVersion=(typeof GM_info!=='undefined'&&GM_info?.script?.version)||'1.2.2';
     document.documentElement.append(host);shadow=host.attachShadow({mode:'open'});
     tools=el('div','tools');panel=el('section','panel');panel.hidden=true;
     panel.setAttribute('aria-label','Snail Gem');
@@ -1087,7 +1093,9 @@
     plus=btn('➕','',()=>run(true),'설정한 위치에 한 번 전체 설치');
     tools.append(launch,plus);
     const head=el('header'),brand=el('div','brand'),actions=el('div','actions');
-    brand.append(el('span','','💎'),el('strong','','Snail Gem'));
+    const title=el('div','app-name');
+    title.append(el('strong','','Snail Gem'),el('small','version','v'+VERSION));
+    brand.append(el('span','','💎'),title);
     badge=el('span','badge');brand.append(badge);
     actions.append(btn('설치관리','manage',()=>openDetail('manage')),btn('×','close',hide,'밭 닫기'));
     head.append(brand,actions);
