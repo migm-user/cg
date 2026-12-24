@@ -2,7 +2,7 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.2.3
+// @version      1.2.4
 // @description  내 밭의 샤드·크리스탈 위치별 자동 보충, 전체 설치 및 회수, Anti-AFK 백그라운드 접속 유지
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -21,7 +21,7 @@
 
 (function () {
   'use strict';
-  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.2.3';
+  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.2.4';
   const clone = value => JSON.parse(JSON.stringify(value));
   const finite = Number.isFinite;
   const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
@@ -30,7 +30,7 @@
   const TYPES = ['RainWard','SnowWard','ThunderWard','Hunger','XP','Strength'];
   const limit = kind => kind.endsWith('Ward') ? 4 : 1;
   const name = kind => kind.replace('Ward',' Ward');
-  const FRESH = 14400, REFILL_AT = 60, MAX_ACTIVE = 43200;
+  const FRESH = 14400, REFILL_AT = 60, MANUAL_BELOW = 8*3600, MAX_ACTIVE = 43200;
   const API = 'https://mg-api.ariedam.fr/assets/sprites/';
   const sprite = (group,id) => API+group+'/'+encodeURIComponent(id)+'.png?v=2531';
   const shardSprite = kind => sprite('items',kind+(limit(kind)===1?'CrystalShard':'Shard'));
@@ -148,17 +148,19 @@
   // A recovered shard may have only a few seconds. Do not spend another on
   // the same countdown just because the first refill still ended below a minute.
   const shortRefills=new Map();
-  function due(c,t,kind){
-    return t?.objectType==='crystal' && t.crystalType===kind && refillWindow(t.remainingActiveSeconds)
-      && (t.remainingActiveSeconds===0 || shortRefills.get(c.key)!==kind);
+  function due(c,t,kind,manual=false){
+    if(t?.objectType!=='crystal'||t.crystalType!==kind)return false;
+    const seconds=t.remainingActiveSeconds;
+    if(manual)return Number.isInteger(seconds) && seconds>=0 && seconds<MANUAL_BELOW;
+    return refillWindow(seconds) && (seconds===0 || shortRefills.get(c.key)!==kind);
   }
-  function target(data,c,kind,counts=activeCounts(data)) {
+  function target(data,c,kind,counts=activeCounts(data),manual=false) {
     if(!data.garden[c.field])return '동기화 대기';
     const t=tileAt(data,c);
     if(t!=null) {
       if(t.objectType!=='crystal')return '사용 중인 칸';
       if(t.crystalType!==kind)return '다른 크리스탈';
-      if(!due(c,t,kind))return '설치됨';
+      if(!due(c,t,kind,manual))return '설치됨';
       // Adding time to an active crystal uses no additional garden slot.
       if(t.remainingActiveSeconds>0)return '';
     }
@@ -195,8 +197,8 @@
     return {reason:allowed.length?'가방 가득 참':stock.some(i=>i.unknown)?'잠금 확인 대기':
       stock.length?'잠긴 도구':!opt.storage && sources(inv,kind).some(s=>s.stored)?'보관함 사용 꺼짐':'재고 없음'};
   }
-  function placement(c,kind,source,data) {
-    if(target(data,c,kind))throw Error('설치할 칸이 바뀌었습니다.');
+  function placement(c,kind,source,data,manual=false) {
+    if(target(data,c,kind,undefined,manual))throw Error('설치할 칸이 바뀌었습니다.');
     const t=tileAt(data,c);
     return {type:'PlaceCrystal',tileType:c.tileType,localTileIndex:c.index,item:source.ref,
       intent:t?{type:'merge',mergeGainSeconds:Math.min(source.seconds,MAX_ACTIVE-t.remainingActiveSeconds)}:{type:'place'}};
@@ -527,11 +529,11 @@
     }
     write(journal(),null);needsRestore=false;
   }
-  async function install(c,kind,source,valid){
+  async function install(c,kind,source,valid,manual){
     const start=epoch;
     const find=stored=>sources(data.inventory,kind).find(s=>s.stored===stored&&s.key===source.key);
     function check(stored){
-      if(!valid() || target(data,c,kind))return null;
+      if(!valid() || target(data,c,kind,undefined,manual))return null;
       const item=find(stored);
       if(!item || item.lock || item.unknown || item.seconds!==source.seconds)
         throw Error('도구 수량 또는 잠금이 바뀌었습니다.');
@@ -555,7 +557,7 @@
       const ready=check(false);
       if(!ready)return false;
       const beforeSeconds=tileAt(data,c)?.remainingActiveSeconds??0;
-      await command(placement(c,kind,ready,data),d=>{
+      await command(placement(c,kind,ready,data,manual),d=>{
         const tile=tileAt(d,c);
         return tile?.objectType==='crystal' && tile.crystalType===kind && tile.remainingActiveSeconds>beforeSeconds
           && (find(false)?.quantity||0)<ready.quantity;
@@ -610,18 +612,18 @@
       for(const [key,kind] of plans){
         if(!valid())break;
         const cell=cells.get(key);
-        let reason=target(data,cell,kind,counts), source;
+        let reason=target(data,cell,kind,counts,manual), source;
         if(!reason)({reason,source}=choose(data.inventory,kind,config));
         if(reason){skipped.set(reason,(skipped.get(reason)||0)+1);continue;}
         report(cell.label+' · '+name(kind)+' 설치 중…');
-        if(await install(cell,kind,source,valid))installed++;
+        if(await install(cell,kind,source,valid,manual))installed++;
         else skipped.set('상태 변경',(skipped.get('상태 변경')||0)+1);
         if(!valid())break;
         counts=activeCounts(data);
       }
       if(!valid())return;
       const summary=[...skipped].map(([r,n])=>r+' '+n+'칸');
-      if(manual||installed)summary.unshift('새로 설치 '+installed+'개');
+      if(manual||installed)summary.unshift('설치·보충 '+installed+'개');
       if(manual || installed || skipped.size>1 || !skipped.has('설치됨'))
         report(summary.join(' · '),manual);
     }
@@ -729,9 +731,11 @@
     button:enabled:hover{background-color:#ffffff1e}
     button:focus-visible{outline:2px solid #fff;outline-offset:2px;z-index:2}
     .tools,.panel,.overlay,.toast{position:fixed;z-index:2147483645}
-    .tools{display:flex;gap:4px;user-select:none;touch-action:none}
+    .tools{display:flex;gap:0;user-select:none;touch-action:none;border-radius:22px;box-shadow:0 5px 18px #0005}
     .tools button{width:44px;height:44px;display:grid;place-items:center;padding:0;font-size:24px;
-      background:#293229ed;box-shadow:0 5px 18px #0005;border-radius:50%;touch-action:none;cursor:grab}
+      background:#293229ed;touch-action:none;cursor:grab}
+    .tools button:first-child{border-radius:22px 0 0 22px;border-right:0}
+    .tools button:last-child{border-radius:0 22px 22px 0}
     .tools button:hover{background:#40594b}
     .tools button:active,header:active{cursor:grabbing}
     .tools [aria-busy=true]{border-color:var(--mint);box-shadow:0 0 0 2px #7ceaa344}
@@ -960,7 +964,7 @@
     if(detail?.key==='manage')openDetail('manage');else if(detail?.key===key)closeDetail();
   }
   function management(){
-    dialog.append(el('div','help','➕는 지속 설치를 꺼도 설정된 칸을 한 번씩 확인합니다.'));
+    dialog.append(el('div','help','➕는 빈칸에 설치하고 8시간 미만인 칸에 한 개씩 보충합니다. 지속 설치가 꺼져 있어도 사용할 수 있습니다.'));
     for(const [key,label,hint] of [
       ['auto','지속 설치','빈칸에 바로 설치하고 남은 시간이 1분 이하면 한 개씩 보충합니다.'],
       ['storage','보관함 속 도구 사용','도구 보관함에서 필요한 만큼 한 개씩 꺼냅니다.'],
@@ -998,7 +1002,7 @@
       choice.setAttribute('aria-pressed',String(plan===kind));
       options.append(choice);detail.rows.push({kind,stock,count});
     }
-    dialog.append(el('div','help','새 샤드 4시간 · 회수한 도구는 남은 시간만큼 작동합니다. 같은 종류는 1분 이하일 때 보충합니다.'));
+    dialog.append(el('div','help','새 샤드 4시간 · 회수한 도구는 남은 시간만큼 작동합니다. 자동 보충은 1분 이하, ➕ 보충은 8시간 미만입니다.'));
     if(plan){
       detail.remove=btn('이 칸 설정 해제','remove',()=>removePlan(c.key));
       dialog.append(detail.remove);
@@ -1090,7 +1094,7 @@
       if(visible())hide();else{panel.hidden=false;paint();}
     },'Snail Gem 열기');
     launch.title+=' · Alt+X 아이콘 숨기기/표시';
-    plus=btn('➕','',()=>run(true),'설정한 위치에 한 번 전체 설치');
+    plus=btn('➕','',()=>run(true),'설정한 빈칸에 설치하고 8시간 미만인 칸에 한 개씩 보충');
     tools.append(launch,plus);
     const head=el('header'),brand=el('div','brand'),actions=el('div','actions');
     const title=el('div','app-name');
@@ -1113,7 +1117,7 @@
     const caption=el('div','caption'), batch=el('div','actions batch');
     const pickup=btn('➖ 지금 전체 회수','remove',()=>collect());
     pickup.title='미설정 크리스탈까지 모두 회수합니다. 위치는 저장하고 지속 설치는 끕니다.';
-    batch.append(pickup,btn('➕ 한 번 전체 설치','once',()=>run(true)));
+    batch.append(pickup,btn('➕ 한 번 전체 설치','once',()=>run(true),plus.title));
     caption.append(el('span','','빈칸을 눌러 도구 선택 · 분홍색 점선은 설치 대기'),batch);
     body.append(stats,board,caption);
     footer=el('footer');footer.setAttribute('role','status');
