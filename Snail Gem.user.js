@@ -2,7 +2,7 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.3.0
+// @version      1.3.1
 // @description  내 밭의 샤드·크리스탈 위치별 자동 보충, 전체 설치 및 회수, Anti-AFK 백그라운드 접속 유지
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -21,7 +21,7 @@
 
 (function () {
   'use strict';
-  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.3.0';
+  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.3.1';
   const clone = value => JSON.parse(JSON.stringify(value));
   const finite = Number.isFinite;
   const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
@@ -731,7 +731,7 @@
     button:enabled:hover{background-color:#2b3544;border-color:#536788}
     button:disabled{cursor:default;opacity:.45}
     :focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
-    .tools button,.icon{display:grid;place-items:center;flex:none;width:var(--icon-size,44px);height:var(--icon-size,44px);padding:0;border-radius:50%;background:var(--accent);color:white;box-shadow:0 4px 12px #0005;touch-action:none;user-select:none;cursor:grab}
+    .tools button,.icon{display:grid;place-items:center;flex:none;width:var(--icon-size,44px);height:var(--icon-size,44px);padding:0;border-radius:50%;background:var(--bar);color:var(--blue);box-shadow:0 4px 12px #0005;touch-action:none;user-select:none;cursor:grab}
     .tools button:enabled:hover,.icon:enabled:hover{background:var(--soft);border-color:#536788}
     .panel,.dialog{max-height:calc(100dvh - 16px);background:var(--bg);border:1px solid var(--line);border-radius:6px;box-shadow:0 14px 32px -9px #03071270,0 3px 8px #0002;overflow:hidden}
     .panel{position:fixed;z-index:2147483646;max-width:calc(100vw - 16px);display:flex;flex-direction:column}
