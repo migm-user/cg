@@ -2,7 +2,7 @@
 // @name         Snail Sorter
 // @namespace    Snail Sorter
 // @author       0_"
-// @version      1.1.0
+// @version      1.1.1
 // @description  펫 이름 네 구간 설정·새 펫 자동 작명·인벤토리 및 보관함별 맞춤 정렬 · Alt+X 아이콘 표시 전환
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -51,6 +51,10 @@
 
   function compact(d) {
     const out={rarities:d.enums?.rarity || ['Common','Uncommon','Rare','Legendary','Mythical','Divine','Celestial']};
+    const overrides=new Map();
+    for(const [id,plant] of Object.entries(d.plants||{})){
+      for(const slot of plant.plant?.growSlots||[])if(slot?.speciesOverride)overrides.set(slot.speciesOverride,id);
+    }
     for(const [type,table] of Object.entries({Seed:'plants',Produce:'plants',Plant:'plants',Pet:'pets',Tool:'items',Egg:'eggs',Decor:'decor',ability:'abilities',mutation:'mutations'})) {
       out[type]={};
       for(const [id,entry] of Object.entries(d[table]||{})) {
@@ -58,19 +62,26 @@
         const name=({Seed:entry.seed,Produce:entry.crop,Plant:entry.plant})[type]?.name || entry.name || id;
         const price=type==='Produce'?entry.crop?.baseSellPrice:type==='Pet'?entry.maturitySellPrice:v.coinPrice;
         out[type][id]={name,rarity:v.rarity,price,maxScale:entry.maxScale,hours:entry.hoursToMature,parent:entry.rareCropOf};
+        if(type==='Seed'){
+          const seed=out.Seed[id];
+          seed.parent??=overrides.get(id);
+          seed.shop=v.eligibleShops?.[0];
+          if(v.expiryDate!=null)seed.limited=true;
+        }
+        if(type==='Egg')out.Egg[id].weights=entry.faunaSpawnWeights;
       }
     }
     return out;
   }
-  // Local catalog snapshot (2026-12-23). An API outage must not change existing names.
+  // Local catalog snapshot (2026-12-23). Journal input checked against game v2540.
   const builtin={
     rarities:["Common","Uncommon","Rare","Legendary","Mythical","Divine","Celestial"],
-    Seed:{"Carrot":{"name":"Carrot Seed","rarity":"Common","price":10},"Cabbage":{"name":"Cabbage Seed","rarity":"Common","price":30},"Strawberry":{"name":"Strawberry Seed","rarity":"Common","price":50},"Aloe":{"name":"Aloe Seed","rarity":"Common","price":135},"Beet":{"name":"Beet Seed","rarity":"Common","price":210},"Daisy":{"name":"Daisy Seed","rarity":"Uncommon","price":100},"PurpleDaisy":{"name":"Purple Daisy Seed","rarity":"Legendary","price":0,"parent":"Daisy"},"Clover":{"name":"Clover Seed","rarity":"Uncommon","price":170},"FourLeafClover":{"name":"Four-Leaf Clover Seed","rarity":"Legendary","price":170,"parent":"Clover"},"Rose":{"name":"Rose Seed","rarity":"Uncommon","price":229},"FavaBean":{"name":"Fava Bean","rarity":"Uncommon","price":250},"Delphinium":{"name":"Delphinium Seed","rarity":"Uncommon","price":300},"Snowdrop":{"name":"Snowdrop Seed","rarity":"Uncommon","price":300},"SnowdropDouble":{"name":"Double Snowdrop Seed","rarity":"Legendary","price":0,"parent":"Snowdrop"},"Blueberry":{"name":"Blueberry Seed","rarity":"Uncommon","price":400},"Apple":{"name":"Apple Seed","rarity":"Uncommon","price":500},"OrangeTulip":{"name":"Tulip Seed","rarity":"Uncommon","price":600},"Tomato":{"name":"Tomato Seed","rarity":"Uncommon","price":800},"Daffodil":{"name":"Daffodil Seed","rarity":"Rare","price":1000},"Corn":{"name":"Corn Kernel","rarity":"Rare","price":1300},"Watermelon":{"name":"Watermelon Seed","rarity":"Rare","price":2500},"Echeveria":{"name":"Echeveria Cutting","rarity":"Rare","price":2500},"Pumpkin":{"name":"Pumpkin Seed","rarity":"Rare","price":3000},"Cattail":{"name":"Cattail Seed","rarity":"Rare","price":4000},"VariegatedCattail":{"name":"Variegated Cattail Seed","rarity":"Legendary","price":0,"parent":"Cattail"},"Pear":{"name":"Pear Seed","rarity":"Rare","price":6000},"Gentian":{"name":"Gentian Seed","rarity":"Rare","price":9000},"Lavender":{"name":"Lavender Seed","rarity":"Rare","price":10000},"Coconut":{"name":"Coconut Seed","rarity":"Legendary","price":10000},"PineTree":{"name":"Pinecone","rarity":"Legendary","price":12000},"Banana":{"name":"Banana Seed","rarity":"Legendary","price":15000},"Leek":{"name":"Leek Seed","rarity":"Legendary","price":15000},"Lily":{"name":"Lily Seed","rarity":"Legendary","price":20000},"Saffron":{"name":"Saffron Seed","rarity":"Legendary","price":30000},"Cardoon":{"name":"Cardoon Seed","rarity":"Legendary","price":30000},"Camellia":{"name":"Camellia Seed","rarity":"Legendary","price":55000},"Squash":{"name":"Squash Seed","rarity":"Legendary","price":55000},"Peach":{"name":"Peach Seed","rarity":"Legendary","price":85000},"BurrosTail":{"name":"Burro's Tail Cutting","rarity":"Legendary","price":93000},"Persimmon":{"name":"Persimmon Seed","rarity":"Legendary","price":120000},"Mushroom":{"name":"Mushroom Spore","rarity":"Mythic","price":150000},"Cactus":{"name":"Cactus Seed","rarity":"Mythic","price":200000},"Bamboo":{"name":"Bamboo Seed","rarity":"Mythic","price":400000},"Eggplant":{"name":"Eggplant Seed","rarity":"Mythic","price":500000},"PricklyPear":{"name":"Prickly Pear Seed","rarity":"Mythic","price":700000},"VioletCort":{"name":"Violet Cort Spore","rarity":"Mythic","price":520000},"Chrysanthemum":{"name":"Chrysanthemum Seed","rarity":"Mythic","price":670000},"Date":{"name":"Date Seed","rarity":"Mythic","price":750000},"Grape":{"name":"Grape Seed","rarity":"Mythic","price":850000},"Poinsettia":{"name":"Poinsettia Seed","rarity":"Mythic","price":900000},"Habanero":{"name":"Habanero Seed","rarity":"Mythic","price":700000},"Pepper":{"name":"Pepper Seed","rarity":"Divine","price":1000000},"Ube":{"name":"Ube Seed","rarity":"Divine","price":1000000},"Milkcap":{"name":"Milkcap Spore","rarity":"Divine","price":1000000},"Lemon":{"name":"Lemon Seed","rarity":"Divine","price":2000000},"PassionFruit":{"name":"Passion Fruit Seed","rarity":"Divine","price":2750000},"DragonFruit":{"name":"Dragon Fruit Seed","rarity":"Divine","price":5000000},"Cacao":{"name":"Cacao Bean","rarity":"Divine","price":10000000},"Lychee":{"name":"Lychee Pit","rarity":"Divine","price":25000000},"Sunflower":{"name":"Sunflower Seed","rarity":"Divine","price":100000000},"Marigold":{"name":"Marigold Seed","rarity":"Divine","price":250000000},"Dawnbreaker":{"name":"Dawnbreaker Spore","rarity":"Celestial","price":10000000},"Emberbloom":{"name":"Emberbloom Pod","rarity":"Celestial","price":25000000},"Embercrown":{"name":"Embercrown Pod","rarity":"Celestial","price":0,"parent":"Emberbloom"},"Starweaver":{"name":"Starweaver Pod","rarity":"Celestial","price":1000000000},"ThunderCelestial":{"name":"Thunderspire Pod","rarity":"Celestial","price":3000000000},"ThunderCelestialShroomPlant":{"name":"Stormcap Pod","rarity":"Celestial","price":3000000000},"DawnCelestial":{"name":"Dawnbinder Pod","rarity":"Celestial","price":10000000000},"MoonCelestial":{"name":"Moonbinder Pod","rarity":"Celestial","price":50000000000},"GhostPlant":{"name":"Ghost Plant Cutting","rarity":"Legendary","price":25000},"Foxfire":{"name":"Foxfire Spore","rarity":"Mythic","price":400000},"Witchfire":{"name":"Witchfire Spore","rarity":"Divine","price":0,"parent":"Foxfire"},"DeadlyNightshade":{"name":"Deadly Nightshade Seed","rarity":"Divine","price":5000000},"Potato":{"name":"Potato Seed","rarity":"Uncommon","price":400},"ScrubFir":{"name":"Scrub Fir Cone","rarity":"Rare","price":5000},"ScrubFirDecorated":{"name":"Decorated Scrub Fir Cone","rarity":"Legendary","price":0,"parent":"ScrubFir"},"BlackTruffle":{"name":"Black Truffle Spore","rarity":"Legendary","price":45000},"DouglasFir":{"name":"Douglas Fir Cone","rarity":"Legendary","price":30000},"Holly":{"name":"Holly Seed","rarity":"Divine","price":10000000},"Enoki":{"name":"Enoki Spore","rarity":"Mythic","price":900000},"VelvetEnoki":{"name":"Velvet Enoki Spore","rarity":"Divine","price":0,"parent":"Enoki"}},
+    Seed:{"Carrot":{"name":"Carrot Seed","rarity":"Common","price":10,"shop":"Seed"},"Cabbage":{"name":"Cabbage Seed","rarity":"Common","price":30,"shop":"Seed"},"Strawberry":{"name":"Strawberry Seed","rarity":"Common","price":50,"shop":"Seed"},"Aloe":{"name":"Aloe Seed","rarity":"Common","price":135,"shop":"Seed"},"Beet":{"name":"Beet Seed","rarity":"Common","price":210,"shop":"Seed"},"Daisy":{"name":"Daisy Seed","rarity":"Uncommon","price":100,"shop":"Dawn"},"PurpleDaisy":{"name":"Purple Daisy Seed","rarity":"Legendary","price":0,"parent":"Daisy"},"Clover":{"name":"Clover Seed","rarity":"Uncommon","price":170,"shop":"Rain"},"FourLeafClover":{"name":"Four-Leaf Clover Seed","rarity":"Legendary","price":170,"parent":"Clover"},"Rose":{"name":"Rose Seed","rarity":"Uncommon","price":229,"shop":"Seed","limited":true},"FavaBean":{"name":"Fava Bean","rarity":"Uncommon","price":250,"shop":"Seed"},"Delphinium":{"name":"Delphinium Seed","rarity":"Uncommon","price":300,"shop":"Rain"},"Snowdrop":{"name":"Snowdrop Seed","rarity":"Uncommon","price":300,"shop":"Snow"},"SnowdropDouble":{"name":"Double Snowdrop Seed","rarity":"Legendary","price":0,"parent":"Snowdrop"},"Blueberry":{"name":"Blueberry Seed","rarity":"Uncommon","price":400,"shop":"Seed"},"Apple":{"name":"Apple Seed","rarity":"Uncommon","price":500,"shop":"Seed"},"OrangeTulip":{"name":"Tulip Seed","rarity":"Uncommon","price":600,"shop":"Seed"},"Tomato":{"name":"Tomato Seed","rarity":"Uncommon","price":800,"shop":"Seed"},"Daffodil":{"name":"Daffodil Seed","rarity":"Rare","price":1000,"shop":"Seed"},"Corn":{"name":"Corn Kernel","rarity":"Rare","price":1300,"shop":"Seed"},"Watermelon":{"name":"Watermelon Seed","rarity":"Rare","price":2500,"shop":"Seed"},"Echeveria":{"name":"Echeveria Cutting","rarity":"Rare","price":2500,"shop":"Seed"},"Pumpkin":{"name":"Pumpkin Seed","rarity":"Rare","price":3000,"shop":"Seed"},"Cattail":{"name":"Cattail Seed","rarity":"Rare","price":4000,"shop":"Thunder"},"VariegatedCattail":{"name":"Variegated Cattail Seed","rarity":"Legendary","price":0,"parent":"Cattail"},"Pear":{"name":"Pear Seed","rarity":"Rare","price":6000,"shop":"Seed"},"Gentian":{"name":"Gentian Seed","rarity":"Rare","price":9000,"shop":"Seed"},"Lavender":{"name":"Lavender Seed","rarity":"Rare","price":10000,"shop":"Dawn"},"Coconut":{"name":"Coconut Seed","rarity":"Legendary","price":10000,"shop":"Seed"},"PineTree":{"name":"Pinecone","rarity":"Legendary","price":12000,"shop":"Snow"},"Banana":{"name":"Banana Seed","rarity":"Legendary","price":15000,"shop":"Seed"},"Leek":{"name":"Leek Seed","rarity":"Legendary","price":15000,"shop":"Snow"},"Lily":{"name":"Lily Seed","rarity":"Legendary","price":20000,"shop":"Seed"},"Saffron":{"name":"Saffron Seed","rarity":"Legendary","price":30000,"shop":"Dawn"},"Cardoon":{"name":"Cardoon Seed","rarity":"Legendary","price":30000,"shop":"Thunder"},"Camellia":{"name":"Camellia Seed","rarity":"Legendary","price":55000,"shop":"Seed"},"Squash":{"name":"Squash Seed","rarity":"Legendary","price":55000,"shop":"Snow"},"Peach":{"name":"Peach Seed","rarity":"Legendary","price":85000,"shop":"Seed"},"BurrosTail":{"name":"Burro's Tail Cutting","rarity":"Legendary","price":93000,"shop":"Seed"},"Persimmon":{"name":"Persimmon Seed","rarity":"Legendary","price":120000,"shop":"Amber"},"Mushroom":{"name":"Mushroom Spore","rarity":"Mythic","price":150000,"shop":"Rain"},"Cactus":{"name":"Cactus Seed","rarity":"Mythic","price":200000,"shop":"Seed"},"Bamboo":{"name":"Bamboo Seed","rarity":"Mythic","price":400000,"shop":"Seed"},"Eggplant":{"name":"Eggplant Seed","rarity":"Mythic","price":500000,"shop":"Dawn"},"PricklyPear":{"name":"Prickly Pear Seed","rarity":"Mythic","price":700000,"shop":"Thunder"},"VioletCort":{"name":"Violet Cort Spore","rarity":"Mythic","price":520000,"shop":"Rain"},"Chrysanthemum":{"name":"Chrysanthemum Seed","rarity":"Mythic","price":670000,"shop":"Seed"},"Date":{"name":"Date Seed","rarity":"Mythic","price":750000,"shop":"Seed","limited":true},"Grape":{"name":"Grape Seed","rarity":"Mythic","price":850000,"shop":"Seed"},"Poinsettia":{"name":"Poinsettia Seed","rarity":"Mythic","price":900000,"shop":"Snow"},"Habanero":{"name":"Habanero Seed","rarity":"Mythic","price":700000,"shop":"Amber"},"Pepper":{"name":"Pepper Seed","rarity":"Divine","price":1000000,"shop":"Seed"},"Ube":{"name":"Ube Seed","rarity":"Divine","price":1000000,"shop":"Dawn"},"Milkcap":{"name":"Milkcap Spore","rarity":"Divine","price":1000000,"shop":"Thunder"},"Lemon":{"name":"Lemon Seed","rarity":"Divine","price":2000000,"shop":"Seed"},"PassionFruit":{"name":"Passion Fruit Seed","rarity":"Divine","price":2750000,"shop":"Seed"},"DragonFruit":{"name":"Dragon Fruit Seed","rarity":"Divine","price":5000000,"shop":"Seed"},"Cacao":{"name":"Cacao Bean","rarity":"Divine","price":10000000,"shop":"Seed"},"Lychee":{"name":"Lychee Pit","rarity":"Divine","price":25000000,"shop":"Seed"},"Sunflower":{"name":"Sunflower Seed","rarity":"Divine","price":100000000,"shop":"Seed"},"Marigold":{"name":"Marigold Seed","rarity":"Divine","price":250000000,"shop":"Amber"},"Dawnbreaker":{"name":"Dawnbreaker Spore","rarity":"Celestial","price":10000000,"shop":"Dawn"},"Emberbloom":{"name":"Emberbloom Pod","rarity":"Celestial","price":25000000,"shop":"Amber"},"Embercrown":{"name":"Embercrown Pod","rarity":"Celestial","price":0,"parent":"Emberbloom"},"Starweaver":{"name":"Starweaver Pod","rarity":"Celestial","price":1000000000,"shop":"Seed"},"ThunderCelestial":{"name":"Thunderspire Pod","rarity":"Celestial","price":3000000000,"shop":"Thunder"},"ThunderCelestialShroomPlant":{"name":"Stormcap Pod","rarity":"Celestial","price":3000000000,"parent":"ThunderCelestial"},"DawnCelestial":{"name":"Dawnbinder Pod","rarity":"Celestial","price":10000000000,"shop":"Dawn"},"MoonCelestial":{"name":"Moonbinder Pod","rarity":"Celestial","price":50000000000,"shop":"Amber"},"GhostPlant":{"name":"Ghost Plant Cutting","rarity":"Legendary","price":25000,"shop":"Spooky","limited":true},"Foxfire":{"name":"Foxfire Spore","rarity":"Mythic","price":400000,"shop":"Spooky","limited":true},"Witchfire":{"name":"Witchfire Spore","rarity":"Divine","price":0,"parent":"Foxfire"},"DeadlyNightshade":{"name":"Deadly Nightshade Seed","rarity":"Divine","price":5000000,"shop":"Spooky","limited":true},"Potato":{"name":"Potato Seed","rarity":"Uncommon","price":400,"shop":"Snow","limited":true},"ScrubFir":{"name":"Scrub Fir Cone","rarity":"Rare","price":5000,"shop":"Snow","limited":true},"ScrubFirDecorated":{"name":"Decorated Scrub Fir Cone","rarity":"Legendary","price":0,"parent":"ScrubFir"},"BlackTruffle":{"name":"Black Truffle Spore","rarity":"Legendary","price":45000,"shop":"Snow","limited":true},"DouglasFir":{"name":"Douglas Fir Cone","rarity":"Legendary","price":30000,"shop":"Snow","limited":true},"Holly":{"name":"Holly Seed","rarity":"Divine","price":10000000,"shop":"Snow","limited":true},"Enoki":{"name":"Enoki Spore","rarity":"Mythic","price":900000,"shop":"Snow","limited":true},"VelvetEnoki":{"name":"Velvet Enoki Spore","rarity":"Divine","price":0,"parent":"Enoki"}},
     Produce:{"Carrot":{"name":"Carrot","rarity":"Common","price":20},"Cabbage":{"name":"Cabbage","rarity":"Common","price":42},"Strawberry":{"name":"Strawberry","rarity":"Common","price":14},"Aloe":{"name":"Aloe","rarity":"Common","price":310},"Beet":{"name":"Beet","rarity":"Common","price":350},"Daisy":{"name":"Daisy","rarity":"Uncommon","price":130},"PurpleDaisy":{"name":"Purple Daisy","rarity":"Legendary","price":9999,"parent":"Daisy"},"Clover":{"name":"Clover","rarity":"Uncommon","price":30},"FourLeafClover":{"name":"Four-Leaf Clover","rarity":"Legendary","price":7777,"parent":"Clover"},"Rose":{"name":"Rose","rarity":"Uncommon","price":300},"FavaBean":{"name":"Fava Bean Pod","rarity":"Uncommon","price":30},"Delphinium":{"name":"Delphinium","rarity":"Uncommon","price":530},"Snowdrop":{"name":"Snowdrop","rarity":"Uncommon","price":250},"SnowdropDouble":{"name":"Double Snowdrop","rarity":"Legendary","price":8888,"parent":"Snowdrop"},"Blueberry":{"name":"Blueberry","rarity":"Uncommon","price":23},"Apple":{"name":"Apple","rarity":"Uncommon","price":800},"OrangeTulip":{"name":"Tulip","rarity":"Uncommon","price":767},"Tomato":{"name":"Tomato","rarity":"Uncommon","price":27},"Daffodil":{"name":"Daffodil","rarity":"Rare","price":1090},"Corn":{"name":"Corn","rarity":"Rare","price":36},"Watermelon":{"name":"Watermelon","rarity":"Rare","price":2708},"Echeveria":{"name":"Echeveria","rarity":"Rare","price":3200},"Pumpkin":{"name":"Pumpkin","rarity":"Rare","price":3700},"Cattail":{"name":"Cattail","rarity":"Rare","price":1800},"VariegatedCattail":{"name":"Variegated Cattail","rarity":"Legendary","price":11111,"parent":"Cattail"},"Pear":{"name":"Pear","rarity":"Rare","price":3000},"Gentian":{"name":"Gentian","rarity":"Rare","price":10000},"Lavender":{"name":"Lavender","rarity":"Rare","price":20000},"Coconut":{"name":"Coconut","rarity":"Legendary","price":12000},"PineTree":{"name":"Pine Tree","rarity":"Legendary","price":75000},"Banana":{"name":"Banana","rarity":"Legendary","price":1750},"Leek":{"name":"Leek","rarity":"Legendary","price":35000},"Lily":{"name":"Lily","rarity":"Legendary","price":20123},"Saffron":{"name":"Saffron","rarity":"Legendary","price":50000},"Cardoon":{"name":"Cardoon","rarity":"Legendary","price":50000},"Camellia":{"name":"Camellia","rarity":"Legendary","price":4875},"Squash":{"name":"Squash","rarity":"Legendary","price":7000},"Peach":{"name":"Peach","rarity":"Legendary","price":9000},"BurrosTail":{"name":"Burro's Tail","rarity":"Legendary","price":6000},"Persimmon":{"name":"Persimmon","rarity":"Legendary","price":25000},"Mushroom":{"name":"Mushroom","rarity":"Mythic","price":160000},"Cactus":{"name":"Cactus","rarity":"Mythic","price":220000},"Bamboo":{"name":"Bamboo Shoot","rarity":"Mythic","price":500000},"Eggplant":{"name":"Eggplant","rarity":"Mythic","price":100000},"PricklyPear":{"name":"Prickly Pear","rarity":"Mythic","price":75000},"VioletCort":{"name":"Violet Cort","rarity":"Mythic","price":600000},"Chrysanthemum":{"name":"Chrysanthemum","rarity":"Mythic","price":18000},"Date":{"name":"Date","rarity":"Mythic","price":15000},"Grape":{"name":"Grape","rarity":"Mythic","price":50000},"Poinsettia":{"name":"Poinsettia","rarity":"Mythic","price":20000},"Habanero":{"name":"Habanero","rarity":"Mythic","price":15000},"Pepper":{"name":"Pepper","rarity":"Divine","price":7000},"Ube":{"name":"Ube","rarity":"Divine","price":2000000},"Milkcap":{"name":"Milkcap","rarity":"Divine","price":3000000},"Lemon":{"name":"Lemon","rarity":"Divine","price":50000},"PassionFruit":{"name":"Passion Fruit","rarity":"Divine","price":200000},"DragonFruit":{"name":"Dragon Fruit","rarity":"Divine","price":30000},"Cacao":{"name":"Cacao Fruit","rarity":"Divine","price":150000},"Lychee":{"name":"Lychee Fruit","rarity":"Divine","price":50000},"Sunflower":{"name":"Sunflower","rarity":"Divine","price":750000},"Marigold":{"name":"Marigold","rarity":"Divine","price":1000000},"Dawnbreaker":{"name":"Dawnbreaker","rarity":"Celestial","price":12000000},"Emberbloom":{"name":"Emberbloom","rarity":"Celestial","price":5000000},"Embercrown":{"name":"Embercrown","rarity":"Celestial","price":15000000,"parent":"Emberbloom"},"Starweaver":{"name":"Starweaver Fruit","rarity":"Celestial","price":10000000},"ThunderCelestial":{"name":"Thunderpeel","rarity":"Celestial","price":100000},"ThunderCelestialShroomPlant":{"name":"Stormcap","rarity":"Celestial","price":1000000},"DawnCelestial":{"name":"Dawnbinder Bulb","rarity":"Celestial","price":11000000},"MoonCelestial":{"name":"Moonbinder Bulb","rarity":"Celestial","price":11000000},"GhostPlant":{"name":"Ghost Plant","rarity":"Legendary","price":100000},"Foxfire":{"name":"Foxfire","rarity":"Mythic","price":100000},"Witchfire":{"name":"Witchfire","rarity":"Divine","price":2500000,"parent":"Foxfire"},"DeadlyNightshade":{"name":"Deadly Nightshade","rarity":"Divine","price":250000},"Potato":{"name":"Potato","rarity":"Uncommon","price":2000},"ScrubFir":{"name":"Scrub Fir","rarity":"Rare","price":7000},"ScrubFirDecorated":{"name":"Decorated Scrub Fir","rarity":"Legendary","price":88888,"parent":"ScrubFir"},"BlackTruffle":{"name":"Black Truffle","rarity":"Legendary","price":150000},"DouglasFir":{"name":"Douglas Fir","rarity":"Legendary","price":200000},"Holly":{"name":"Holly","rarity":"Divine","price":15000},"Enoki":{"name":"Enoki","rarity":"Mythic","price":400000},"VelvetEnoki":{"name":"Velvet Enoki","rarity":"Divine","price":6000000,"parent":"Enoki"}},
     Plant:{"Carrot":{"name":"Carrot Plant","rarity":"Common","price":10},"Cabbage":{"name":"Cabbage Plant","rarity":"Common","price":30},"Strawberry":{"name":"Strawberry Plant","rarity":"Common","price":50},"Aloe":{"name":"Aloe Plant","rarity":"Common","price":135},"Beet":{"name":"Beet Plant","rarity":"Common","price":210},"Daisy":{"name":"Daisy Patch","rarity":"Uncommon","price":100},"PurpleDaisy":{"name":"Purple Daisy","rarity":"Legendary","price":0,"parent":"Daisy"},"Clover":{"name":"Clover Patch","rarity":"Uncommon","price":170},"FourLeafClover":{"name":"Four-Leaf Clover","rarity":"Legendary","price":170,"parent":"Clover"},"Rose":{"name":"Rose Plant","rarity":"Uncommon","price":229},"FavaBean":{"name":"Fava Bean Plant","rarity":"Uncommon","price":250},"Delphinium":{"name":"Delphinium Plant","rarity":"Uncommon","price":300},"Snowdrop":{"name":"Snowdrop Patch","rarity":"Uncommon","price":300},"SnowdropDouble":{"name":"Double Snowdrop","rarity":"Legendary","price":0,"parent":"Snowdrop"},"Blueberry":{"name":"Blueberry Plant","rarity":"Uncommon","price":400},"Apple":{"name":"Apple Tree","rarity":"Uncommon","price":500},"OrangeTulip":{"name":"Tulip Plant","rarity":"Uncommon","price":600},"Tomato":{"name":"Tomato Plant","rarity":"Uncommon","price":800},"Daffodil":{"name":"Daffodil Plant","rarity":"Rare","price":1000},"Corn":{"name":"Corn Plant","rarity":"Rare","price":1300},"Watermelon":{"name":"Watermelon Plant","rarity":"Rare","price":2500},"Echeveria":{"name":"Echeveria Plant","rarity":"Rare","price":2500},"Pumpkin":{"name":"Pumpkin Plant","rarity":"Rare","price":3000},"Cattail":{"name":"Cattail Patch","rarity":"Rare","price":4000},"VariegatedCattail":{"name":"Variegated Cattail","rarity":"Legendary","price":0,"parent":"Cattail"},"Pear":{"name":"Pear Tree","rarity":"Rare","price":6000},"Gentian":{"name":"Gentian Plant","rarity":"Rare","price":9000},"Lavender":{"name":"Lavender Plant","rarity":"Rare","price":10000},"Coconut":{"name":"Coconut Tree","rarity":"Legendary","price":10000},"PineTree":{"name":"Pine Tree","rarity":"Legendary","price":12000},"Banana":{"name":"Banana Plant","rarity":"Legendary","price":15000},"Leek":{"name":"Leek Plant","rarity":"Legendary","price":15000},"Lily":{"name":"Lily Plant","rarity":"Legendary","price":20000},"Saffron":{"name":"Saffron Plant","rarity":"Legendary","price":30000},"Cardoon":{"name":"Cardoon Plant","rarity":"Legendary","price":30000},"Camellia":{"name":"Camellia Hedge","rarity":"Legendary","price":55000},"Squash":{"name":"Squash Plant","rarity":"Legendary","price":55000},"Peach":{"name":"Peach Tree","rarity":"Legendary","price":85000},"BurrosTail":{"name":"Burro's Tail Plant","rarity":"Legendary","price":93000},"Persimmon":{"name":"Persimmon Tree","rarity":"Legendary","price":120000},"Mushroom":{"name":"Mushroom Plant","rarity":"Mythic","price":150000},"Cactus":{"name":"Cactus Plant","rarity":"Mythic","price":200000},"Bamboo":{"name":"Bamboo Plant","rarity":"Mythic","price":400000},"Eggplant":{"name":"Eggplant Plant","rarity":"Mythic","price":500000},"PricklyPear":{"name":"Prickly Pear Cactus","rarity":"Mythic","price":700000},"VioletCort":{"name":"Violet Cort Plant","rarity":"Mythic","price":520000},"Chrysanthemum":{"name":"Chrysanthemum Bush","rarity":"Mythic","price":670000},"Date":{"name":"Date Palm","rarity":"Mythic","price":750000},"Grape":{"name":"Grape Plant","rarity":"Mythic","price":850000},"Poinsettia":{"name":"Poinsettia Bush","rarity":"Mythic","price":900000},"Habanero":{"name":"Habanero Plant","rarity":"Mythic","price":700000},"Pepper":{"name":"Pepper Plant","rarity":"Divine","price":1000000},"Ube":{"name":"Ube Plant","rarity":"Divine","price":1000000},"Milkcap":{"name":"Milkcap Plant","rarity":"Divine","price":1000000},"Lemon":{"name":"Lemon Tree","rarity":"Divine","price":2000000},"PassionFruit":{"name":"Passion Fruit Plant","rarity":"Divine","price":2750000},"DragonFruit":{"name":"Dragon Fruit Plant","rarity":"Divine","price":5000000},"Cacao":{"name":"Cacao Plant","rarity":"Divine","price":10000000},"Lychee":{"name":"Lychee Plant","rarity":"Divine","price":25000000},"Sunflower":{"name":"Sunflower Plant","rarity":"Divine","price":100000000},"Marigold":{"name":"Marigold Plant","rarity":"Divine","price":250000000},"Dawnbreaker":{"name":"Dawnbreaker Plant","rarity":"Celestial","price":10000000},"Emberbloom":{"name":"Emberbloom Patch","rarity":"Celestial","price":25000000},"Embercrown":{"name":"Embercrown","rarity":"Celestial","price":0,"parent":"Emberbloom"},"Starweaver":{"name":"Starweaver Plant","rarity":"Celestial","price":1000000000},"ThunderCelestial":{"name":"Thunderspire","rarity":"Celestial","price":3000000000},"ThunderCelestialShroomPlant":{"name":"Thunderspire","rarity":"Celestial","price":3000000000},"DawnCelestial":{"name":"Dawnbinder","rarity":"Celestial","price":10000000000},"MoonCelestial":{"name":"Moonbinder","rarity":"Celestial","price":50000000000},"GhostPlant":{"name":"Ghost Plant","rarity":"Legendary","price":25000},"Foxfire":{"name":"Foxfire Patch","rarity":"Mythic","price":400000},"Witchfire":{"name":"Witchfire","rarity":"Divine","price":0,"parent":"Foxfire"},"DeadlyNightshade":{"name":"Deadly Nightshade Plant","rarity":"Divine","price":5000000},"Potato":{"name":"Potato Plant","rarity":"Uncommon","price":400},"ScrubFir":{"name":"Scrub Fir Patch","rarity":"Rare","price":5000},"ScrubFirDecorated":{"name":"Decorated Scrub Fir","rarity":"Legendary","price":0,"parent":"ScrubFir"},"BlackTruffle":{"name":"Black Truffle Plant","rarity":"Legendary","price":45000},"DouglasFir":{"name":"Douglas Fir","rarity":"Legendary","price":30000},"Holly":{"name":"Holly Bush","rarity":"Divine","price":10000000},"Enoki":{"name":"Enoki Patch","rarity":"Mythic","price":900000},"VelvetEnoki":{"name":"Velvet Enoki","rarity":"Divine","price":0,"parent":"Enoki"}},
     Pet:{"Worm":{"name":"Worm","rarity":"Common","price":5000,"maxScale":2,"hours":12},"Snail":{"name":"Snail","rarity":"Common","price":10000,"maxScale":2,"hours":12},"Bee":{"name":"Bee","rarity":"Common","price":30000,"maxScale":2.5,"hours":12},"Chicken":{"name":"Chicken","rarity":"Uncommon","price":50000,"maxScale":2,"hours":24},"Bunny":{"name":"Bunny","rarity":"Uncommon","price":75000,"maxScale":2,"hours":24},"Dragonfly":{"name":"Dragonfly","rarity":"Uncommon","price":150000,"maxScale":2.5,"hours":24},"Pig":{"name":"Pig","rarity":"Rare","price":500000,"maxScale":2.5,"hours":72},"Cow":{"name":"Cow","rarity":"Rare","price":1000000,"maxScale":2.5,"hours":72},"Turkey":{"name":"Turkey","rarity":"Rare","price":3000000,"maxScale":2.5,"hours":72},"Squirrel":{"name":"Squirrel","rarity":"Legendary","price":5000000,"maxScale":2,"hours":100},"Turtle":{"name":"Turtle","rarity":"Legendary","price":10000000,"maxScale":2.5,"hours":100},"Goat":{"name":"Goat","rarity":"Legendary","price":20000000,"maxScale":2,"hours":100},"SnowFox":{"name":"Snow Fox","rarity":"Legendary","price":7000000,"maxScale":2,"hours":100},"Stoat":{"name":"Stoat","rarity":"Legendary","price":10000000,"maxScale":2,"hours":100},"WhiteCaribou":{"name":"Caribou","rarity":"Legendary","price":15000000,"maxScale":2.5,"hours":100},"Pony":{"name":"Pony","rarity":"Legendary","price":10000000,"maxScale":2,"hours":72},"Sheep":{"name":"Sheep","rarity":"Legendary","price":20000000,"maxScale":2.5,"hours":100},"Horse":{"name":"Horse","rarity":"Legendary","price":50000000,"maxScale":2.5,"hours":100},"Ostrich":{"name":"Ostrich","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"FireHorse":{"name":"Fire Horse","rarity":"Mythic","price":150000000,"maxScale":2.5,"hours":144},"Rooster":{"name":"Rooster","rarity":"Mythic","price":75000000,"maxScale":2.5,"hours":144},"RedFox":{"name":"Red Fox","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"Phoenix":{"name":"Phoenix","rarity":"Divine","price":250000000,"maxScale":2.5,"hours":168},"Butterfly":{"name":"Butterfly","rarity":"Mythic","price":50000000,"maxScale":2.5,"hours":144},"Peacock":{"name":"Peacock","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"Capybara":{"name":"Capybara","rarity":"Mythic","price":200000000,"maxScale":2.5,"hours":144},"Bat":{"name":"Bat","rarity":"Legendary","price":30000000,"maxScale":2,"hours":100},"Platypus":{"name":"Platypus","rarity":"Legendary","price":70000000,"maxScale":2,"hours":100},"ThunderWolf":{"name":"Thunder Wolf","rarity":"Mythic","price":150000000,"maxScale":2.5,"hours":144},"Moth":{"name":"Moth","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"Snake":{"name":"Snake","rarity":"Mythic","price":50000000,"maxScale":2.5,"hours":144},"Toad":{"name":"Toad","rarity":"Mythic","price":200000000,"maxScale":2.5,"hours":144},"Hedgehog":{"name":"Hedgehog","rarity":"Mythic","price":50000000,"maxScale":2.5,"hours":144},"Puffin":{"name":"Puffin","rarity":"Mythic","price":100000000,"maxScale":2.5,"hours":144},"MuskOx":{"name":"Muskox","rarity":"Mythic","price":200000000,"maxScale":2.5,"hours":144}},
     Tool:{"WateringCan":{"name":"Watering Can","rarity":"Common","price":5000},"PlanterPot":{"name":"Planter Pot","rarity":"Common","price":25000},"CropCleanser":{"name":"Crop Cleanser","rarity":"Common","price":80000},"HydroCleanser":{"name":"Hydro Cleanser","rarity":"Rare","price":1000000},"LunarCleanser":{"name":"Lunar Cleanser","rarity":"Legendary","price":10000000},"Camera":{"name":"Camera","rarity":"Common","price":1000},"WetPotion":{"name":"Wet Potion","rarity":"Common","price":100000},"ChilledPotion":{"name":"Chilled Potion","rarity":"Uncommon","price":150000},"DawnlitPotion":{"name":"Dawnlit Potion","rarity":"Rare","price":400000},"DawnboundPotion":{"name":"Dawnbound Potion","rarity":"Divine","price":75000000},"Shovel":{"name":"Garden Shovel","rarity":"Uncommon","price":1000000},"CarvingKnife":{"name":"Carving Knife","rarity":"Common","price":10000},"FrozenPotion":{"name":"Frozen Potion","rarity":"Mythic","price":800000},"ThunderstruckPotion":{"name":"Thunderstruck Potion","rarity":"Rare","price":600000},"ThunderchargedPotion":{"name":"Thundercharged Potion","rarity":"Divine","price":70000000},"AmberlitPotion":{"name":"Amberlit Potion","rarity":"Mythic","price":1000000},"AmberboundPotion":{"name":"Amberbound Potion","rarity":"Divine","price":100000000},"GoldPotion":{"name":"Gold Potion","rarity":"Divine","price":250000000},"ReplenishPotion":{"name":"Hunger Potion","rarity":"Rare","price":null},"XPPotion":{"name":"XP Potion","rarity":"Legendary","price":null},"RainbowPotion":{"name":"Rainbow Potion","rarity":"Celestial","price":0},"DawnCapsule":{"name":"Dawn Capsule","rarity":"Mythic","price":0},"FrostCapsule":{"name":"Frost Capsule","rarity":"Mythic","price":0},"AmberCapsule":{"name":"Amber Capsule","rarity":"Mythic","price":0},"RainWardShard":{"name":"Rain Ward Shard","rarity":"Rare","price":500000},"SnowWardShard":{"name":"Snow Ward Shard","rarity":"Rare","price":750000},"ThunderWardShard":{"name":"Thunder Ward Shard","rarity":"Rare","price":1000000},"HungerShard":{"name":"Hunger Shard","rarity":"Rare","price":5000000},"XPShard":{"name":"XP Shard","rarity":"Legendary","price":10000000},"StrengthShard":{"name":"Strength Shard","rarity":"Mythic","price":25000000}},
-    Egg:{"CommonEgg":{"name":"Common Egg","rarity":"Common","price":100000},"UncommonEgg":{"name":"Uncommon Egg","rarity":"Uncommon","price":1000000},"RareEgg":{"name":"Rare Egg","rarity":"Rare","price":10000000},"LegendaryEgg":{"name":"Legendary Egg","rarity":"Legendary","price":100000000},"SnowEgg":{"name":"Snow Egg","rarity":"Legendary","price":200000000},"DawnEgg":{"name":"Dawn Egg","rarity":"Legendary","price":300000000},"ThunderEgg":{"name":"Thunder Egg","rarity":"Legendary","price":400000000},"AmberEgg":{"name":"Amber Egg","rarity":"Mythic","price":2000000000},"HorseEgg":{"name":"Horse Egg","rarity":"Legendary","price":200000000},"MythicalEgg":{"name":"Mythical Egg","rarity":"Mythic","price":1000000000},"SpookyEgg":{"name":"Spooky Egg","rarity":"Mythic","price":800000000},"FrostlightEgg":{"name":"Frostlight Egg","rarity":"Mythic","price":800000000},"WinterEgg":{"name":"Winter Egg","rarity":"Legendary","price":80000000}},
+    Egg:{"CommonEgg":{"name":"Common Egg","rarity":"Common","price":100000,"weights":{"Worm":65,"Snail":30,"Bee":5}},"UncommonEgg":{"name":"Uncommon Egg","rarity":"Uncommon","price":1000000,"weights":{"Chicken":65,"Bunny":30,"Dragonfly":5}},"RareEgg":{"name":"Rare Egg","rarity":"Rare","price":10000000,"weights":{"Pig":65,"Cow":30,"Turkey":5}},"LegendaryEgg":{"name":"Legendary Egg","rarity":"Legendary","price":100000000,"weights":{"Squirrel":65,"Turtle":30,"Goat":5}},"SnowEgg":{"name":"Snow Egg","rarity":"Legendary","price":200000000,"weights":{"SnowFox":65,"Stoat":30,"WhiteCaribou":5}},"DawnEgg":{"name":"Dawn Egg","rarity":"Legendary","price":300000000,"weights":{"Sheep":65,"Horse":30,"Ostrich":5}},"ThunderEgg":{"name":"Thunder Egg","rarity":"Legendary","price":400000000,"weights":{"Bat":65,"Platypus":30,"ThunderWolf":5}},"AmberEgg":{"name":"Amber Egg","rarity":"Mythic","price":2000000000,"weights":{"Rooster":60,"RedFox":33,"FireHorse":5,"Phoenix":2}},"HorseEgg":{"name":"Horse Egg","rarity":"Legendary","price":200000000,"weights":{"Pony":65,"Horse":30,"FireHorse":5}},"MythicalEgg":{"name":"Mythical Egg","rarity":"Mythic","price":1000000000,"weights":{"Butterfly":65,"Peacock":30,"Capybara":5}},"SpookyEgg":{"name":"Spooky Egg","rarity":"Mythic","price":800000000,"weights":{"Snake":65,"Moth":30,"Toad":5}},"FrostlightEgg":{"name":"Frostlight Egg","rarity":"Mythic","price":800000000,"weights":{"Hedgehog":65,"Puffin":30,"MuskOx":5}},"WinterEgg":{"name":"Winter Egg","rarity":"Legendary","price":80000000,"weights":{"SnowFox":65,"Stoat":30,"WhiteCaribou":5}}},
     Decor:{"SmallRock":{"name":"Small Garden Rock","rarity":"Common","price":1000},"MediumRock":{"name":"Medium Garden Rock","rarity":"Common","price":2500},"LargeRock":{"name":"Large Garden Rock","rarity":"Common","price":5000},"HayBale":{"name":"Hay Bale","rarity":"Common","price":6000},"StringLights":{"name":"String Lights","rarity":"Common","price":7000},"ColoredStringLights":{"name":"Colored String Lights","rarity":"Uncommon","price":250000},"GreenStringLights":{"name":"Green String Lights","rarity":"Rare","price":1000000},"BlueStringLights":{"name":"Blue String Lights","rarity":"Rare","price":1000000},"YellowStringLights":{"name":"Yellow String Lights","rarity":"Rare","price":1000000},"PurpleStringLights":{"name":"Purple String Lights","rarity":"Rare","price":1000000},"RedStringLights":{"name":"Pink String Lights","rarity":"Rare","price":1000000},"PaperLantern":{"name":"Paper Lantern","rarity":"Common","price":9000},"FanousLantern":{"name":"Fanous Lantern","rarity":"Common","price":9000},"SmallGravestone":{"name":"Small Gravestone","rarity":"Common","price":8000},"WoodCaribou":{"name":"Wood Caribou","rarity":"Common","price":9000},"WoodBench":{"name":"Wood Bench","rarity":"Common","price":10000},"WoodStoolShort":{"name":"Short Wood Stool","rarity":"Common","price":8000},"WoodStool":{"name":"Tall Wood Stool","rarity":"Common","price":12000},"WoodArch":{"name":"Wood Arch","rarity":"Common","price":20000},"WoodPergola":{"name":"Wood Pergola","rarity":"Common","price":30000},"WoodBridge":{"name":"Wood Bridge","rarity":"Common","price":40000},"WoodLampPost":{"name":"Wood Lamp Post","rarity":"Common","price":80000},"WoodOwl":{"name":"Wood Owl","rarity":"Common","price":90000},"WoodFrog":{"name":"Wood Frog","rarity":"Common","price":95000},"WoodBirdhouse":{"name":"Wood Birdhouse","rarity":"Common","price":100000},"WoodWindmill":{"name":"Wood Windmill","rarity":"Common","price":500000},"MediumGravestone":{"name":"Medium Gravestone","rarity":"Uncommon","price":500000},"StoneCaribou":{"name":"Stone Caribou","rarity":"Uncommon","price":750000},"StoneBench":{"name":"Stone Bench","rarity":"Uncommon","price":1000000},"StoneArch":{"name":"Stone Arch","rarity":"Uncommon","price":4000000},"StoneBridge":{"name":"Stone Bridge","rarity":"Uncommon","price":5000000},"StoneLampPost":{"name":"Stone Lamp Post","rarity":"Uncommon","price":8000000},"StoneGnome":{"name":"Stone Gnome","rarity":"Uncommon","price":9000000},"StoneGnomess":{"name":"Stone Gnomess","rarity":"Uncommon","price":9000000},"StoneBirdbath":{"name":"Stone Birdbath","rarity":"Uncommon","price":10000000},"StonePedestal":{"name":"Stone Pedestal","rarity":"Uncommon","price":12000000},"LargeGravestone":{"name":"Large Gravestone","rarity":"Rare","price":50000000},"MarbleCaribou":{"name":"Marble Caribou","rarity":"Rare","price":50000000},"MarbleBench":{"name":"Marble Bench","rarity":"Rare","price":75000000},"MarbleArch":{"name":"Marble Arch","rarity":"Rare","price":100000000},"MarbleBridge":{"name":"Marble Bridge","rarity":"Rare","price":150000000},"MarblePedestal":{"name":"Marble Pedestal","rarity":"Rare","price":180000000},"MarbleLampPost":{"name":"Marble Lamp Post","rarity":"Rare","price":200000000},"MarbleBlobling":{"name":"Marble Blobling","rarity":"Rare","price":300000000},"MarbleKnight":{"name":"Marble Knight","rarity":"Rare","price":400000000},"MarbleFountain":{"name":"Marble Fountain","rarity":"Rare","price":450000000},"StoneMoonGate":{"name":"Stone Moon Gate","rarity":"Legendary","price":1000000000},"StoneTorch":{"name":"Stone Torch","rarity":"Mythic","price":10000000000},"StoneFirepit":{"name":"Stone Firepit","rarity":"Divine","price":100000000000},"MiniFairyCottage":{"name":"Mini Fairy Cottage","rarity":"Rare","price":500000000},"Cauldron":{"name":"Cauldron","rarity":"Legendary","price":666000000},"HauntLamp":{"name":"Haunt Lamp","rarity":"Uncommon","price":1000000},"WinterDecor1":{"name":"Wreath","rarity":"Legendary","price":500000000},"WinterDecor2":{"name":"Winterstar Lamp","rarity":"Divine","price":100000000000},"WinterDecor3":{"name":"Snow Globe","rarity":"Legendary","price":1000000000},"WinterDecor4":{"name":"Nutcracker","rarity":"Mythic","price":10000000000},"CroakwardenLamp":{"name":"Croakwarden Lamp","rarity":"Mythic","price":10000000000},"HaySheave":{"name":"Hay Sheaf","rarity":"Rare","price":50000000},"Spiderweb":{"name":"Spiderweb","rarity":"Legendary","price":666000000},"StoneGargoyle":{"name":"Stone Gargoyle","rarity":"Mythic","price":10000000000},"WindchimeMoon":{"name":"Moon Windchime","rarity":"Rare","price":100000000},"WindchimeStar":{"name":"Star Windchime","rarity":"Rare","price":100000000},"WindSpinner":{"name":"Wind Spinner","rarity":"Mythic","price":10000000000},"WindTurner":{"name":"Wind Turner","rarity":"Divine","price":100000000000},"StrawScarecrow":{"name":"Straw Scarecrow","rarity":"Legendary","price":1000000000},"MiniFairyForge":{"name":"Mini Fairy Forge","rarity":"Legendary","price":5000000000},"MiniFairyKeep":{"name":"Mini Fairy Keep","rarity":"Mythic","price":25000000000},"MiniWizardTower":{"name":"Mini Wizard Tower","rarity":"Mythic","price":75000000000},"MiniFairyCastle":{"name":"Mini Fairy Castle","rarity":"Divine","price":150000000000},"FeedingTrough":{"name":"Feeding Trough","rarity":"Rare","price":10000000},"DecorShed":{"name":"Decor Shed","rarity":"Divine","price":null},"PetHutch":{"name":"Pet Hutch","rarity":"Divine","price":null},"SeedSilo":{"name":"Seed Silo","rarity":"Divine","price":null},"ToolShack":{"name":"Tool Shack","rarity":"Divine","price":null},"WeatherStation":{"name":"WeatherStation"},"BoobooBooth":{"name":"BoobooBooth"}},
     ability:{"CoinFinderI":{"name":"Coin Finder I"},"CoinFinderII":{"name":"Coin Finder II"},"CoinFinderIII":{"name":"Coin Finder III"},"CoinFinderIV":{"name":"Coin Finder IV"},"SnowyCoinFinder":{"name":"Snow Coin Finder I"},"SnowyCoinFinderII":{"name":"Snow Coin Finder II"},"DawnCoinFinder":{"name":"Dawn Coin Finder"},"ThunderCoinFinder":{"name":"Thunder Coin Finder"},"SeedFinderI":{"name":"Seed Finder I"},"SeedFinderII":{"name":"Seed Finder II"},"SeedFinderIII":{"name":"Seed Finder III"},"SeedFinderIV":{"name":"Seed Finder IV"},"DustBoost":{"name":"Dust Boost"},"Rebirth":{"name":"Rebirth"},"PlantGrowthBoost":{"name":"Plant Growth Boost I"},"PlantGrowthBoostII":{"name":"Plant Growth Boost II"},"PlantGrowthBoostIII":{"name":"Plant Growth Boost III"},"SnowyPlantGrowthBoost":{"name":"Snow Plant Growth Boost"},"DawnPlantGrowthBoost":{"name":"Dawn Plant Growth Boost"},"AmberPlantGrowthBoost":{"name":"Amber Plant Growth Boost"},"ThunderPlantGrowthBoost":{"name":"Thunder Plant Growth Boost"},"ProduceEater":{"name":"Crop Eater"},"ProduceScaleBoost":{"name":"Crop Size Boost I"},"ProduceScaleBoostII":{"name":"Crop Size Boost II"},"ProduceScaleBoostIII":{"name":"Crop Size Boost III"},"SnowyCropSizeBoost":{"name":"Snow Crop Size Boost"},"ProduceMutationBoost":{"name":"Weather Mutation Boost I"},"ProduceMutationBoostII":{"name":"Weather Mutation Boost II"},"ProduceMutationBoostIII":{"name":"Weather Mutation Boost III"},"SnowyCropMutationBoost":{"name":"Snow Boost I"},"SnowyCropMutationBoostII":{"name":"Snow Boost II"},"DawnBoost":{"name":"Dawn Boost"},"AmberMoonBoost":{"name":"Amber Moon Boost"},"ThunderBoost":{"name":"Thunder Boost"},"EggGrowthBoost":{"name":"Egg Growth Boost I"},"EggGrowthBoostII_NEW":{"name":"Egg Growth Boost II"},"EggGrowthBoostII":{"name":"Egg Growth Boost III"},"SnowyEggGrowthBoost":{"name":"Snow Egg Growth Boost"},"ThunderEggGrowthBoost":{"name":"Thunder Egg Growth Boost"},"AmberEggGrowthBoost":{"name":"Amber Egg Growth Boost"},"PetXpBoost":{"name":"XP Boost I"},"PetXpBoostII":{"name":"XP Boost II"},"PetXpBoostIII":{"name":"XP Boost III"},"SnowyPetXpBoost":{"name":"Snow XP Boost I"},"SnowyPetXpBoostII":{"name":"Snow XP Boost II"},"DawnXpBoost":{"name":"Dawn XP Boost"},"ThunderXpBoost":{"name":"Thunder XP Boost"},"AmberXpBoost":{"name":"Amber XP Boost"},"HungerBoost":{"name":"Hunger Boost I"},"HungerBoostII":{"name":"Hunger Boost II"},"HungerBoostIII":{"name":"Hunger Boost III"},"SnowyHungerBoost":{"name":"Snow Hunger Boost"},"HungerRestore":{"name":"Hunger Restore I"},"HungerRestoreII":{"name":"Hunger Restore II"},"HungerRestoreIII":{"name":"Hunger Restore III"},"SnowyHungerRestore":{"name":"Snow Hunger Restore"},"PetMutationBoost":{"name":"Pet Mutation Boost I"},"PetMutationBoostII":{"name":"Pet Mutation Boost II"},"PetMutationBoostIII":{"name":"Pet Mutation Boost III"},"SellBoostI":{"name":"Sell Boost I"},"SellBoostII":{"name":"Sell Boost II"},"SellBoostIII":{"name":"Sell Boost III"},"SellBoostIV":{"name":"Sell Boost IV"},"ProduceRefund":{"name":"Crop Refund"},"DoubleHarvest":{"name":"Double Harvest"},"PetAgeBoost":{"name":"Hatch XP Boost I"},"PetAgeBoostII":{"name":"Hatch XP Boost II"},"PetAgeBoostIII":{"name":"Hatch XP Boost III"},"PetHatchSizeBoost":{"name":"Max Strength Boost I"},"PetHatchSizeBoostII":{"name":"Max Strength Boost II"},"PetHatchSizeBoostIII":{"name":"Max Strength Boost III"},"DoubleHatch":{"name":"Double Hatch I"},"DoubleHatchII":{"name":"Double Hatch II"},"PetRefund":{"name":"Pet Refund I"},"PetRefundII":{"name":"Pet Refund II"},"RainDance":{"name":"Rain Granter"},"SnowGranter":{"name":"Snow Granter"},"FrostGranter":{"name":"Frost Granter"},"DawnlitGranter":{"name":"Dawnlit Granter"},"AmberlitGranter":{"name":"Amberlit Granter"},"GoldGranter":{"name":"Gold Granter"},"RainbowGranter":{"name":"Rainbow Granter"},"DawnbinderBoost":{"name":"Dawnbinder Boost"},"Copycat":{"name":"Copycat"},"DawnCapture":{"name":"Dawn Capture"},"AmberCapture":{"name":"Amber Capture"},"ThunderstruckGranter":{"name":"Thunderstruck Granter"},"Thundercharger":{"name":"Thundercharger"},"FrostCapture":{"name":"Frost Capture"}},
     mutation:{"Gold":{"name":"Gold"},"Rainbow":{"name":"Rainbow"},"Wet":{"name":"Wet"},"Chilled":{"name":"Chilled"},"Frozen":{"name":"Frozen"},"Thunderstruck":{"name":"Thunderstruck"},"Dawnlit":{"name":"Dawnlit"},"Ambershine":{"name":"Amberlit"},"Dawncharged":{"name":"Dawnbound"},"Ambercharged":{"name":"Amberbound"},"Thundercharged":{"name":"Thundercharged"}},
@@ -92,7 +103,8 @@
     return {max,level};
   }
   function defaults(box) {
-    return {order:Object.keys(TYPES),front:[],rules:(box==='inventory'?['type','journal']:['journal']).map(key=>({key,desc:false}))};
+    const keys=box==='inventory'?['type','journal']:['ToolShack','DecorShed'].includes(box)?['rarity','price']:['journal'];
+    return {order:Object.keys(TYPES),front:[],rules:keys.map(key=>({key,desc:false}))};
   }
   function settings(raw={}) {
     const parts=['ability','Pet','max','number'].map((fallback,i)=>{
@@ -104,7 +116,12 @@
     for(const [box,source] of Object.entries(raw?.sorts||{})){
       if(!Array.isArray(source?.rules)||!Array.isArray(source.order)||!own(BOXES,box))continue;
       const order=[...new Set([...source.order,...Object.keys(TYPES)])].filter(t=>own(TYPES,t));
-      const rules=source.rules.filter(r=>own(RULES,r?.key)).map(r=>({key:r.key,desc:r.desc===true}));
+      let rules=source.rules.filter(r=>own(RULES,r?.key)).map(r=>({key:r.key,desc:r.desc===true}));
+      // Older profiles called rarity + price "Journal" even in stores without Journal pages.
+      if(['ToolShack','DecorShed'].includes(box)&&rules.some(r=>r.key==='journal')){
+        const expanded=rules.flatMap(r=>r.key==='journal'?['rarity','price'].map(key=>({key,desc:r.desc})):[r]);
+        rules=expanded.filter((r,i)=>expanded.findIndex(x=>x.key===r.key)===i);
+      }
       const front=[];
       for(const pin of Array.isArray(source.front)?source.front:[]){
         if(!own(TYPES,pin?.type)||typeof pin.id!=='string'||!pin.id)continue;
@@ -224,31 +241,53 @@
     if(a==null||b==null)return (a==null)-(b==null);
     return (typeof a==='number'&&typeof b==='number'?a-b:collator.compare(a,b))*(desc?-1:1);
   }
+  // Magic Garden v2540: the Journal overview reads two species lists, not shop
+  // order or the player's discovery history. Catalog order breaks exact ties.
   const journals=new WeakMap();
-  function journal(db,type,id){
-    if(!journals.has(db))journals.set(db,new Map());
-    const cache=journals.get(db);
-    if(!cache.has(type)){
-      const rows=db[['Plant','Produce'].includes(type)?'Seed':type]||{};
-      const grouped=new Map(),ordered=new Map();
-      for(const [key,meta] of Object.entries(rows)){
-        const parent=meta.parent&&own(rows,meta.parent)?meta.parent:key;
-        if(!grouped.has(parent))grouped.set(parent,[parent]);
-        if(key!==parent)grouped.get(parent).push(key);
-      }
-      const rarity=k=>rank(db.rarities,rows[k].rarity);
-      const keys=[...grouped.keys()].sort((a,b)=>compare(rarity(a),rarity(b))||compare(rows[a].price,rows[b].price));
-      for(const key of keys)for(const child of grouped.get(key))ordered.set(child,ordered.size);
-      cache.set(type,ordered);
+  const journalShops=['Seed','Rain','Snow','Thunder','Dawn','Amber'];
+  const journalEggs={SnowFox:'SnowEgg',Stoat:'SnowEgg',WhiteCaribou:'SnowEgg',Horse:'DawnEgg',FireHorse:'AmberEgg'};
+  const rarityName=value=>value==='Mythic'?'Mythical':value;
+  function rarityRank(db,value){
+    const index=db.rarities.findIndex(v=>rarityName(v)===rarityName(value));
+    return index<0?undefined:index;
+  }
+  function journalPages(db){
+    function ordered(rows){
+      rows.sort((a,b)=>{
+        for(let i=0;i<a.fields.length;i++){
+          const d=compare(a.fields[i],b.fields[i]);
+          if(d)return d;
+        }
+        return 0;
+      });
+      return new Map(rows.map(({id},i)=>[id,i]));
     }
-    return cache.get(type).get(id);
+    const crops=Object.entries(db.Seed).map(([id,meta])=>{
+      const seed=db.Seed[meta.parent]||meta;
+      const shop=seed.limited?undefined:rank(journalShops,seed.shop);
+      return {id,fields:[rarityRank(db,seed.rarity),shop??journalShops.length,seed.price]};
+    });
+    const eggs=Object.keys(db.Egg);
+    const pets=Object.keys(db.Pet).map(id=>{
+      const source=journalEggs[id]||eggs.find(key=>own(db.Egg[key].weights,id))||'CommonEgg';
+      const egg=db.Egg[source];
+      return {id,fields:[rarityRank(db,egg?.rarity),egg?.price,rank(eggs,source),-(egg?.weights?.[id]??0)]};
+    });
+    return {crops:ordered(crops),pets:ordered(pets)};
+  }
+  function journal(db,type,id){
+    if(!journals.has(db))journals.set(db,journalPages(db));
+    const pages=journals.get(db);
+    if(type==='Pet')return pages.pets.get(id);
+    if(['Seed','Produce','Plant'].includes(type))return pages.crops.get(id);
+    return undefined;
   }
   function itemInfo(item,db,order,locks){
     const type=item.itemType,id=item.petSpecies||item.species||item.toolId||item.decorId||item.eggId;
     const meta=db[type]?.[id],key=itemKey(item);
     const species=meta?.name||id;
     return {key,id,itemType:type,species,name:item.name||species,type:rank(order,type),journal:journal(db,type,id),
-      price:meta?.price,rarity:rank(db.rarities,meta?.rarity),quantity:item.quantity??1,
+      price:meta?.price,rarity:rarityRank(db,meta?.rarity),quantity:item.quantity??1,
       ability:label(db,'ability',ability(item))||undefined,mutation:label(db,'mutation',mutation(item))||undefined,
       locked:Number(locks.has(key)||!!(item.locked||item.isLocked)),...levels(item,db)};
   }
@@ -267,8 +306,10 @@
     for(let i=to.length-1;i>=0;i--)if(!keep.has(to[i]))steps.push({itemId:to[i],beforeItemId:to[i+1]});
     return steps;
   }
+  // These inventory entries have just one slot per catalog ID.
+  const singleStack=type=>['Seed','Egg','Decor'].includes(type);
   function samePin(a,b){
-    return a.type===b.type&&a.id===b.id&&a.key===b.key;
+    return a.type===b.type&&a.id===b.id&&(a.key===b.key||singleStack(a.type));
   }
   function frontRank(front,row){
     // A single pet or item can have its own position ahead of, or after, its group.
@@ -294,6 +335,11 @@
       if(priority)return priority;
       // As in Excel, only a tie goes on to the next level. Equal rows keep their order.
       for(const {key,desc} of profile.rules){
+        if(key==='journal'&&a.journal!=null&&b.journal!=null){
+          // The two Journal tabs have independent page numbers.
+          const tab=Number(a.itemType==='Pet')-Number(b.itemType==='Pet');
+          if(tab)return tab;
+        }
         const d=compare(a[key],b[key],desc);
         if(d)return d;
       }
@@ -626,7 +672,9 @@
     return e;
   }
   function changeSetting(){
-    save();render();
+    save();
+    if(tab==='sort'&&connected())tell(BOXES[box]+' 기준 저장됨 · 정렬 버튼을 눌러 적용하세요.');
+    render();
   }
   function mappingInput(p,key){
     const kind=p.kind,map=p.maps[kind]??={},base=symbol(db,kind,key);
@@ -807,38 +855,131 @@
     });
     showList(entries.length?entries:[el('div','empty',connected()?'이 위치에 펫이 없습니다.':'게임에 연결되면 내 펫이 표시됩니다.')]);
   }
-  function swap(array,i,j){[array[i],array[j]]=[array[j],array[i]];changeSetting();}
+  function moveRank(array,from,to){
+    if(from===to||to<0||to>=array.length)return;
+    array.splice(to,0,array.splice(from,1)[0]);changeSetting();
+  }
+  function arrows(i,count,title,move){
+    const up=btn('↑',()=>move(i-1),'square',title+' 올리기');
+    const down=btn('↓',()=>move(i+1),'square',title+' 내리기');
+    up.disabled=!i;down.disabled=i===count-1;
+    return [up,down];
+  }
+  function detailButton(key,title,detail){
+    const open=sortDetail===key;
+    const b=btn('',()=>{sortDetail=open?'':key;render();},'detail-button');
+    b.setAttribute('aria-expanded',String(open));b.dataset.detail=key;
+    b.append(el('b','',title),el('small','grow clip',detail),el('span','',open?'▴':'▾'));
+    return b;
+  }
+  function typeOrder(p,desc){
+    const order=desc?[...p.order].reverse():p.order;
+    const root=el('div','type-order');
+    root.append(detailButton('types','종류 상세 설정',order.map(k=>TYPES[k]).join(' › ')));
+    if(sortDetail!=='types')return root;
+    const ranks=Object.fromEntries(order.map((_,i)=>[i,i+1+'순위']));
+    root.append(el('small','','순위 번호를 선택하거나 화살표로 옮기세요.'));
+    order.forEach((type,i)=>{
+      const index=n=>desc?order.length-1-n:n;
+      const move=to=>moveRank(p.order,index(i),index(to));
+      const row=line('row',select(i,ranks,TYPES[type]+' 순위',v=>move(Number(v))),
+        el('b','grow',TYPES[type]),...arrows(i,order.length,TYPES[type],move));
+      row.dataset.type=type;root.append(row);
+    });
+    return root;
+  }
+  function pinEditor(p){
+    const wrap=el('div','pin-editor');
+    const hint=p.front.length?p.front.length+'개 · 순서 편집':'미리보기의 ☆로 개별 고정';
+    wrap.append(detailButton('front','★ 맨 앞 고정',hint));
+    if(sortDetail!=='front')return wrap;
+    frontView=el('div','front-list scroll');
+    wrap.append(frontView,el('small','','미리보기의 ☆는 한 항목만, 아래 품목 추가는 같은 품목 전체를 고정합니다.'));
+    const allTypes=box==='inventory'?{all:'모든 종류',...TYPES}:{[STORAGE_TYPE[box]]:TYPES[STORAGE_TYPE[box]]};
+    if(!own(allTypes,pinType))pinType=Object.keys(allTypes)[0];
+    const filter=el('input','pin-filter'),choices=el('div','choices scroll');
+    filter.type='search';filter.placeholder='고정할 품목 검색';filter.value=pinFilter;
+    filter.setAttribute('aria-label','고정할 품목 검색');
+    const picker=select(pinType,allTypes,'고정할 종류',value=>{pinType=value;populate();});
+    function populate(){
+      const search=pinFilter.toLowerCase().trim();
+      choices.replaceChildren();
+      for(const type of p.order){
+        if(pinType!=='all'&&pinType!==type)continue;
+        for(const [id,meta] of Object.entries(db[type]||{})){
+          const pin={type,id};
+          if(p.front.some(x=>samePin(x,pin)))continue;
+          if(search&&!(TYPES[type]+' '+meta.name+' '+id).toLowerCase().includes(search))continue;
+          const pick=btn('',()=>{p.front.push(pin);pinFilter='';changeSetting();},'pick','품목 고정 '+TYPES[type]+' '+meta.name);
+          pick.dataset.type=type;pick.dataset.id=id;
+          pick.append(el('small','mint',TYPES[type]),el('span','grow',meta.name),el('span','','＋'));
+          choices.append(pick);
+        }
+      }
+      if(!choices.children.length)choices.append(el('small','','추가할 품목이 없습니다.'));
+    }
+    filter.oninput=()=>{pinFilter=filter.value;populate();};
+    wrap.append(line('row',picker,filter),choices);populate();
+    return wrap;
+  }
+  function paintFront(p,rows){
+    if(!frontView)return;
+    const scroll=frontView.scrollTop;
+    const entries=p.front.map((pin,i)=>{
+      const match=rows.find(row=>row.front===i);
+      const label=match?.name||pin.name||db[pin.type]?.[pin.id]?.name||pin.id;
+      const text=pin.key?label:(db[pin.type]?.[pin.id]?.name||pin.id);
+      const info=TYPES[pin.type]+(singleStack(pin.type)?'':pin.key?' · 개별':' · 전체')+(match?'':' · 대상 없음');
+      const title=line('grow',el('b','clip',text),el('small','',info));
+      title.title=text;
+      return line('row',el('b','rank',i+1),title,...arrows(i,p.front.length,text,to=>moveRank(p.front,i,to)),
+        btn('×',()=>{p.front.splice(i,1);changeSetting();},'square',text+' 고정 해제'));
+    });
+    frontView.replaceChildren(...entries);
+    frontView.hidden=!entries.length;
+    frontView.scrollTop=scroll;
+  }
   function renderSort(){
     const p=profile(),rules=p.rules;
-    const selectBox=select(box,BOXES,'정렬 위치',value=>{box=value;render();});
-    summary=el('b','end mint');
-    main.append(line('row box',selectBox,summary),line('row',el('b','grow','정렬 우선순위'),el('small','','위에서부터 차례로 적용')));
+    const fields=Object.entries(RULES).filter(([key])=>key!=='journal'||!['ToolShack','DecorShed'].includes(box));
+    const selectBox=select(box,BOXES,'정렬 위치',value=>{
+      box=value;sortDetail='';pinFilter='';pinType='all';main.scrollTop=0;
+      if(connected())tell(BOXES[box]+' · 정렬할 순서를 확인하세요.');
+      render();
+    });
+    summary=el('b','end mint');frontView=null;
+    main.append(line('row box',selectBox,summary),pinEditor(p));
     const editor=el('div','rules');
+    editor.append(line('row',el('b','grow','정렬 기준'),el('small','','앞 기준이 같을 때만 다음 기준 적용')));
     rules.forEach((r,i)=>{
-      const available=Object.fromEntries(Object.entries(RULES).filter(([k])=>r.key===k||!rules.some(s=>s.key===k)));
-      const dir=btn(r.desc?'↓ 내림차순':'↑ 오름차순',()=>{r.desc=!r.desc;changeSetting();},'soft','방향 '+(i+1));
-      const up=btn('↑',()=>swap(rules,i,i-1),'square','우선순위 올리기 '+(i+1));up.disabled=!i;
-      const down=btn('↓',()=>swap(rules,i,i+1),'square','우선순위 내리기 '+(i+1));down.disabled=i===rules.length-1;
+      const available=Object.fromEntries(fields.filter(([k])=>r.key===k||!rules.some(s=>s.key===k)));
+      const name=r.key==='type'?(r.desc?'역순':'지정 순서'):(r.desc?'내림차순':'오름차순');
+      const dir=btn((r.desc?'↓ ':'↑ ')+name,()=>{r.desc=!r.desc;changeSetting();},'soft direction','방향 '+(i+1));
       const remove=btn('×',()=>{rules.splice(i,1);changeSetting();},'square','기준 삭제 '+(i+1));remove.disabled=rules.length===1;
-      editor.append(line('row',el('b','rank',i+1),select(r.key,available,'정렬 기준 '+(i+1),key=>{r.key=key;changeSetting();}),dir,up,down,remove));
+      const field=select(r.key,available,'정렬 기준 '+(i+1),key=>{
+        r.key=key;r.desc=false;
+        if(key==='type')sortDetail='types';
+        changeSetting();
+      });
+      const level=line('row level',el('b','rank',i+1),field,dir,
+        ...arrows(i,rules.length,'기준 '+(i+1),to=>moveRank(rules,i,to)),remove);
+      editor.append(level);
+      if(r.key==='type')editor.append(typeOrder(p,r.desc));
     });
     const add=btn('＋ 기준 추가',()=>{
-      const key=Object.keys(RULES).find(k=>!rules.some(r=>r.key===k));
+      const key=fields.find(([k])=>!rules.some(r=>r.key===k))?.[0];
       if(key){rules.push({key,desc:false});changeSetting();}
-    },'grow');
-    add.disabled=rules.length>=Object.keys(RULES).length;
-    editor.append(line('row',add,btn('기본값',()=>{config.sorts[box]=defaults(box);changeSetting();})));
-    if(rules.some(r=>r.key==='type')){
-      editor.append(el('small','','분류를 누르면 한 칸 앞으로 이동합니다.'));
-      const order=el('div','order');
-      p.order.forEach((type,i)=>{
-        const b=btn(TYPES[type],()=>swap(p.order,i,i-1));b.disabled=!i;order.append(b);
-      });
-      editor.append(order);
-    }
+    },'grow add-rule');
+    add.disabled=rules.length>=fields.length;
+    editor.append(line('row',add,btn('기준 초기화',()=>{
+      config.sorts[box]={...defaults(box),front:p.front};sortDetail='';changeSetting();
+    })));
     main.append(editor);
     if(rules.some(r=>r.key==='price'))main.append(el('small','','기본 코인 가격 기준 · 작물은 기본 판매가, 펫은 성체 판매가, 화분은 씨앗 가격입니다.'));
-    if(rules.some(r=>r.key==='journal'))main.append(el('small','','도감은 분류별 희귀도와 가격 순입니다. 변종은 원종 뒤에 배치합니다.'));
+    if(rules.some(r=>r.key==='journal')){
+      const tab=box==='PetHutch'?'펫':box==='inventory'?'작물·펫':'작물';
+      main.append(el('small','','Journal '+tab+' 탭 기준 · 게임 내 정렬을 기본(Default) 정방향으로 두면 적용한 순서가 보입니다.'));
+    }
     listView=el('div','results sort scroll');
     main.append(line('row',el('b','grow','정렬 미리보기'),el('small','',box==='inventory'?'퀵슬롯 제외 · 잠금 유지':'보관함 안에서만 이동')),listView);
     paintSort();
@@ -852,11 +993,23 @@
     const signature=JSON.stringify([plan.rows,plan.from,plan.error]);
     if(listView.lastRows===signature)return;
     listView.lastRows=signature;
+    paintFront(p,plan.rows||[]);
     const entries=plan.rows?.map((item,i)=>{
-      const values={type:TYPES[p.order[item.type]],rarity:db.rarities[item.rarity],locked:item.locked?'잠금':'일반',price:item.price?.toLocaleString(),journal:item.journal==null?null:'#'+(item.journal+1)};
+      const values={type:TYPES[item.itemType],rarity:db.rarities[item.rarity],locked:item.locked?'잠금':'일반',price:item.price?.toLocaleString(),journal:item.journal==null?'도감 외':'#'+(item.journal+1)};
       const info=p.rules.filter(r=>r.key!=='name').map(({key})=>(own(values,key)?values[key]:item[key])??'–').join(' · ');
       const from=plan.from.indexOf(item.key);
-      const row=line('entry',el('small',from===i?'':'mint',String(i+1).padStart(2,'0')),el('span','grow clip',item.name),el('small','clip',info));
+      const pinned=p.front[item.front],single=!!pinned&&(!!pinned.key||singleStack(pinned.type));
+      const star=btn(single?'★':'☆',()=>{
+        if(single)p.front.splice(item.front,1);
+        else p.front.push({type:item.itemType,id:item.id,key:item.key,name:item.name});
+        changeSetting();
+      },'star'+(single?' chosen':''),item.name+(single?' 개별 고정 해제':' 개별 고정'));
+      star.setAttribute('aria-pressed',String(single));star.dataset.key=item.key;
+      const row=line('entry',star,el('small',from===i?'':'mint',String(i+1).padStart(2,'0')),el('span','grow clip',item.name),el('small','clip',info));
+      if(pinned){
+        row.classList.add('pinned');
+        if(!single)row.insertBefore(el('small','group-pin','품목'),row.lastChild);
+      }
       row.title=item.name+' · '+(from+1)+' → '+(i+1)+' · '+info;
       return row;
     });
@@ -959,8 +1112,12 @@
     icon.setAttribute('aria-keyshortcuts','Alt+X');
     panel=el('section','panel');panel.hidden=true;panel.setAttribute('aria-label','Snail Sorter');
     head=el('header');badge=el('span','badge');
-    head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.1.0'),btn('×',hide,'square','닫기'));
-    function navigate(to){tab=to;main.scrollTop=0;render();}
+    head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.1.1'),btn('×',hide,'square','닫기'));
+    function navigate(to){
+      tab=to;main.scrollTop=0;
+      if(connected()&&!failed)tell(to==='sort'?BOXES[box]+' · 정렬할 순서를 확인하세요.':'게임 연결됨');
+      render();
+    }
     tabs=line('tabs',btn('펫 이름',()=>navigate('pet')),btn('정렬',()=>navigate('sort')));
     main=el('main','scroll');footer=el('footer');
     note=el('div','status');note.setAttribute('aria-live','polite');
@@ -977,7 +1134,7 @@
       .icon{position:fixed;width:44px;height:44px;padding:0;border-radius:50%;background:#293229ed;color:#fff;font-size:24px;box-shadow:0 5px 18px #0005;z-index:2147483644;touch-action:none;user-select:none;cursor:grab}
       .panel,.crop-window{position:fixed;right:76px;top:68px;width:340px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);display:flex;flex-direction:column;background:linear-gradient(135deg,#242821f5,#22262ef5);backdrop-filter:blur(16px);border:1px solid #ffffff1c;border-radius:8px;box-shadow:0 14px 40px #0005;z-index:2147483645;overflow:hidden}.panel.home{width:224px}
       .panel{width:388px;z-index:2147483646;--mint:#a1deb4;--line:#ffffff19;--sub:#b2bdb9;--warm:#ffc58c}
-      header,.row,.entry,.tabs,.check,.mapping,.order{display:flex;align-items:center;gap:7px}
+      header,.row,.entry,.tabs,.check,.mapping,.detail-button{display:flex;align-items:center;gap:7px}
       header{padding:10px 11px 9px;cursor:move;touch-action:none;user-select:none}
       strong{font-size:13px;font-weight:650;letter-spacing:-.2px}
       small,.muted,.status{color:var(--sub);font-size:11px;font-weight:400}
@@ -1040,14 +1197,33 @@
       .sort small:last-child{max-width:52%}
       .empty{text-align:center;padding:14px 4px;color:var(--sub)}
       .box{background:radial-gradient(ellipse at 85% 30%,#37634870,transparent 68%),#171f1e65}
-      .rank{color:var(--warm);width:14px;text-align:center}
+      .rank{color:var(--warm);min-width:14px;text-align:center}
+      .rules,.type-order,.pin-editor,.front-list{display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
+      .pin-editor{background:#f6b67708;border:1px solid #f6b67733;border-radius:6px;padding:6px}
+      .detail-button{width:100%;text-align:left;padding:5px 6px;gap:10px}
+      .detail-button small{text-align:right}
+      .detail-button[aria-expanded=true]{background:#ffffff0d}
+      .pin-editor>.detail-button{border:none;background:none;padding:2px 3px;color:var(--warm)}
+      .front-list{max-height:146px;padding:1px 4px}
+      .front-list .grow>*{display:block}
+      .front-list .row{padding-bottom:4px;border-bottom:1px solid var(--line)}
+      .type-order{padding:0 0 4px 19px}
+      .type-order .detail-button{color:var(--mint);background:#31594338;border-color:#42624c}
+      .type-order .row{padding:0 3px}
+      .rules .type-order select{flex:none;padding:3px 5px}
+      .level .direction{min-width:84px}
+      .sort .entry{gap:5px;min-height:33px}
+      .sort .pinned{background:#ffc58c0b}
+      .star{width:25px;height:25px;font-size:16px;line-height:1;padding:0;background:none;border:0;color:#b9c2c1}
+      .star.chosen,.group-pin,.star:enabled:hover{color:var(--warm)}
       .rules select{flex:1}.rules .row{gap:5px}
-      .order{gap:4px;flex-wrap:wrap}.order button{padding:4px 7px;font-size:11px}
       footer{padding:9px 11px 7px;border-top:1px solid var(--line)}
       .status{margin-top:6px;overflow-wrap:anywhere;max-height:3em;overflow:auto}
       @media(max-width:370px){
         .row{gap:4px}.square{width:22px}.map{grid-template-columns:1fr}
         .rules .row{gap:3px}.soft{padding:5px}.segments small{font-size:10px}
+        .level .direction{min-width:72px;font-size:11px}.level select{padding:4px 1px}
+        .level .square{width:24px}.rules .rank{min-width:10px}
         .options,.text{font-size:11px}main{padding:8px}
       }
     `;
