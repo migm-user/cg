@@ -2,7 +2,7 @@
 // @name         Snail Sorter
 // @namespace    Snail Sorter
 // @author       0_"
-// @version      1.2.0
+// @version      1.2.1
 // @description  펫 이름 네 구간 설정·새 펫 자동 작명·인벤토리 및 보관함별 맞춤 정렬 · Alt+X 아이콘 표시 전환
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -1135,7 +1135,7 @@
     panel=el('section','panel');panel.hidden=true;panel.setAttribute('aria-label','Snail Sorter');
     head=el('header');badge=el('span','badge');
     const close=btn('',hide,'close','닫기');close.append(uiIcon('close',16));
-    head.append(uiIcon('box',20),el('strong','','Snail Sorter'),el('small','version','v1.2.0'),close);
+    head.append(uiIcon('box',20),el('strong','','Snail Sorter'),el('small','version','v1.2.1'),close);
     function navigate(to){
       tab=to;main.scrollTop=0;
       if(connected()&&!failed)tell(to==='sort'?BOXES[box]+' · 정렬할 순서를 확인하세요.':'게임 연결됨');
@@ -1167,7 +1167,7 @@
     button:enabled:hover{background-color:#2b3544;border-color:#536788}
     button:disabled{cursor:default;opacity:.45}
     :focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
-    .tools button,.icon{display:grid;place-items:center;flex:none;width:var(--icon-size,44px);height:var(--icon-size,44px);padding:0;border-radius:50%;background:var(--accent);color:white;box-shadow:0 4px 12px #0005;touch-action:none;user-select:none;cursor:grab}
+    .tools button,.icon{display:grid;place-items:center;flex:none;width:var(--icon-size,44px);height:var(--icon-size,44px);padding:0;border-radius:50%;background:var(--bar);color:var(--blue);box-shadow:0 4px 12px #0005;touch-action:none;user-select:none;cursor:grab}
     .tools button:enabled:hover,.icon:enabled:hover{background:var(--soft);border-color:#536788}
     .panel,.dialog{max-height:calc(100dvh - 16px);background:var(--bg);border:1px solid var(--line);border-radius:6px;box-shadow:0 14px 32px -9px #03071270,0 3px 8px #0002;overflow:hidden}
     .panel{position:fixed;z-index:2147483646;max-width:calc(100vw - 16px);display:flex;flex-direction:column}
