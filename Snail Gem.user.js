@@ -2,7 +2,7 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.2.0
+// @version      1.2.1
 // @description  내 밭의 샤드·크리스탈 위치별 자동 보충, 전체 설치 및 회수, Anti-AFK 백그라운드 접속 유지
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -218,8 +218,8 @@
   const watched=new Set();
   let needsRestore=false, mapDirty=true;
 
-  // Based on Arie's Mod 4.0.3 Anti-AFK. Only run the periodic work while
-  // away. Keep native focus, page lifecycle and reconnect events intact.
+  // Based on Arie's Mod 4.0.3 Anti-AFK. Catch minimize/restore at window
+  // capture before the game registers its document-level session recovery.
   function backgroundController(){
     const doc=page.document;
     let active=false, away=false, leaving=false, heartbeat=null, ping=null;
@@ -245,10 +245,11 @@
       if(m.type==='PlayerPosition')current=point(m.position);
       else if(m.type==='Teleport')current=null; // Wait for the new server position.
     }
-    function canPing(){
+    function liveRoom(){
       const live=page.MagicCircle_RoomConnection?.currentWebSocket;
-      return active && away && connected() && (!live || live===socket);
+      return active && connected() && (!live || live===socket);
     }
+    const canPing=()=>away && liveRoom();
     function sendPosition(){
       if(!canPing())return;
       const mine=mySlot(root,self);
@@ -273,18 +274,20 @@
       oscillator=audio=null;
     }
     function audioState(){
+      if(!active || audio?.state==='running')return;
       try{
-        if(!audio){
+        if(!audio || audio.state==='closed'){
           const Context=page.AudioContext||page.webkitAudioContext;
           if(!Context)return;
-          audio=new Context({latencyHint:'playback'});
+          audio=new Context({latencyHint:'interactive'});
           const gain=audio.createGain();
           gain.gain.value=0.00001;
           oscillator=audio.createOscillator();oscillator.frequency.value=1;
           oscillator.connect(gain).connect(audio.destination);oscillator.start();
         }
-        if(away)audio.resume().catch(()=>{});
-        else audio.suspend().catch(()=>{});
+        // Start while the game is still visible. A minimized browser may
+        // refuse to start a suspended context until the next user gesture.
+        if(audio.state!=='running')audio.resume().catch(()=>{});
       }catch{closeAudio();}
     }
     function setAway(value){
@@ -297,15 +300,24 @@
         page.clearInterval(heartbeat);page.clearInterval(ping);
         heartbeat=ping=null;
       }
-      if(active)audioState();
     }
     // Shadow only this document's properties, and restore only our own
     // descriptors. Do not modify Document.prototype or block form blur.
     let realHidden,realFocus;
     function observe(event){
-      if(!active)return;
-      setAway(event?.type==='blur'||realHidden()||!realFocus());
+      if(!liveRoom())return;
+      // Leave input, chat, popup and other element-level focus events alone.
+      if(event && event.target!==page && event.target!==window && event.target!==doc && event.target!==document)return;
+      if(event)event.stopImmediatePropagation();
+      const wasAway=away;
+      setAway(event?.type==='blur'||event?.type==='freeze'||realHidden()||!realFocus());
+      if(!away && wasAway){refresh();schedule();}
+      if(event)audioState();
     }
+    // Register at document-start, even if the saved account is loaded later.
+    // Real pagehide/pageshow, socket loss and explicit navigation must pass.
+    for(const type of ['visibilitychange','blur','focus','focusout','freeze','resume'])
+      page.addEventListener(type,observe,true);
     function override(key,value){
       const old=Object.getOwnPropertyDescriptor(doc,key);
       const get=()=>value;
@@ -324,15 +336,13 @@
           Object.getOwnPropertyDescriptor(page.Document.prototype,'hidden'))?.get;
         realHidden=getter?getter.bind(doc):()=>false;
         override('hidden',false);override('visibilityState','visible');override('hasFocus',()=>true);
-        doc.addEventListener('visibilitychange',observe,true);
-        page.addEventListener('focus',observe);
-        page.addEventListener('blur',observe);
+        page.addEventListener('pointerdown',audioState,true);
+        page.addEventListener('keydown',audioState,true);
         observe();
-        if(!away && page.navigator.userActivation?.isActive)audioState();
+        audioState();
       }else{
-        doc.removeEventListener('visibilitychange',observe,true);
-        page.removeEventListener('focus',observe);
-        page.removeEventListener('blur',observe);
+        page.removeEventListener('pointerdown',audioState,true);
+        page.removeEventListener('keydown',audioState,true);
         setAway(false);closeAudio();
         for(const {key,old,get} of properties.splice(0)){
           if(Object.getOwnPropertyDescriptor(doc,key)?.get!==get)continue;
@@ -951,7 +961,7 @@
       ['storage','보관함 속 도구 사용','도구 보관함에서 필요한 만큼 한 개씩 꺼냅니다.'],
       ['locked','잠긴 도구 사용','잠금을 잠시 풀고 사용 후 남은 도구를 다시 잠급니다.'],
       ['collectOnRemove','설정 해제 시 회수','해제한 칸의 크리스탈을 가방으로 돌려보냅니다.'],
-      ['antiAfk','Anti-AFK · 백그라운드 접속 유지','다른 탭이나 창을 보는 동안 접속을 유지합니다.']
+      ['antiAfk','Anti-AFK · 백그라운드 접속 유지','창 최소화·복원과 탭 전환 시 불필요한 재접속을 줄입니다.']
     ]){
       const row=el('label','option'), desc=el('div','grow'), toggle=el('input');
       desc.append(el('b','',label),el('small','',hint));
