@@ -3,7 +3,7 @@
 // @namespace    Snail Sorter
 // @author       0_"
 // @version      1.0.1
-// @description  펫 이름 네 구간 설정·새 펫 자동 작명·인벤토리 및 보관함별 맞춤 정렬
+// @description  펫 이름 네 구간 설정·새 펫 자동 작명·인벤토리 및 보관함별 맞춤 정렬 · Alt+X 아이콘 표시 전환
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
 // @match        https://magicgarden.gg/r/*
@@ -589,7 +589,11 @@
       if(e.value!==clipped)e.value=clipped;
       change(clipped);save();paintPets();
     }
+    let replaceSelection=false;
+    e.onpointerdown=()=>{replaceSelection=shadow.activeElement!==e||
+      (e.selectionStart===0&&e.selectionEnd===e.value.length);};
     e.onfocus=()=>e.select();
+    e.onclick=()=>{if(replaceSelection)e.select();replaceSelection=false;};
     e.oncompositionstart=()=>{composing=true;};
     e.oninput=event=>{if(!event.isComposing)update();};
     e.oncompositionend=()=>{composing=false;update();};
@@ -747,12 +751,15 @@
   }
   function paintPets(){
     const rows=petRows(),changes=rows.filter(r=>r.change),errors=rows.filter(r=>r.error);
-    const target=rows.find(r=>r.pet.id===focusPet&&r.selected)||changes[0]||rows.find(r=>r.selected);
+    const target=rows.find(r=>r.pet.id===focusPet)||rows.find(r=>r.selected)||rows[0];
     const sample=target||example(),{pet}=sample;
+    paintQuickEditor(pet);
     const name=sample.name||sample.bits.join('').trim()||'—';
     const title=target?sample.before+' · '+(places[sample.box]||sample.box):'예시 · Turtle';
+    const matched=config.parts.filter(p=>p.kind==='ability').map(p=>matchedAbility(p,pet)).find(Boolean);
+    const hint=target&&!target.selected?'미리보기만':matched?label(db,'ability',matched):'이름 미리보기';
     preview.replaceChildren(el('small','',title),line('ornament',el('b','',name)),
-      el('small',sample.error?'bad':'',sample.error||((label(db,'ability',ability(pet))||'능력 없음')+'  ·  '+chars(name).length+' / 12자')));
+      el('small',sample.error?'bad':'',sample.error||(hint+'  ·  '+chars(name).length+' / 12자')));
     [...segments.children].forEach((b,i)=>b.lastChild.textContent=sample.bits[i]||'—');
     summary.textContent='변경 '+changes.length+(errors.length?' · 제외 '+errors.length:'');
     runButton.textContent='이름 적용 · '+changes.length+'마리';
@@ -769,7 +776,6 @@
       });
       selectPet.firstChild.disabled=!enabled;selectPet.firstChild.setAttribute('aria-label',r.before+' 선택');
       const before=btn(r.before,()=>{focusPet=r.pet.id;paintPets();},'name grow',r.before+' · '+(places[r.box]||r.box)+' · '+(label(db,'ability',ability(r.pet))||'능력 없음'));
-      before.disabled=!r.selected;
       const result=r.error||(!enabled?'기존 이름 유지':!r.selected?'선택 안 함':r.change?r.name:'동일');
       return line('entry',selectPet,el('span','animal',icons[r.pet.petSpecies]||'🐾'),before,el('small','',r.change?'→':''),el('b',r.error?'bad':r.change?'mint':'muted',result));
     });
@@ -923,6 +929,8 @@
       panel.hidden=true;review=null;scheduleAuto();
     }
     icon=btn('🗃️',()=>{if(panel.hidden){panel.hidden=false;render();}else hide();},'icon','Snail Sorter 열기');
+    icon.title+=' · Alt+X 아이콘 숨기기/표시';
+    icon.setAttribute('aria-keyshortcuts','Alt+X');
     panel=el('section','panel');panel.hidden=true;panel.setAttribute('aria-label','Snail Sorter');
     head=el('header');badge=el('span','badge');
     head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.0.1'),btn('×',hide,'square','닫기'));
@@ -972,6 +980,17 @@
       .segments b{display:block;font-size:15px;line-height:1.6;overflow-wrap:anywhere}
       .segments .chosen{box-shadow:inset 0 -2px #77ac88}.chosen small{color:var(--mint)}
       .editor,.rules{display:grid;gap:8px}
+      .editor{grid-template-columns:minmax(0,1fr)}
+      .reset-part{color:#f1d4b5}
+      .abilities,.choices{display:grid;gap:5px;max-height:148px;grid-template-columns:minmax(0,1fr);padding:2px 3px}
+      .abilities .mapping{font-size:12px;gap:8px}
+      .abilities .mapping input[type=text]{width:76px}
+      .pick{display:flex;align-items:center;text-align:left;gap:6px;white-space:normal}
+      .editor input,.editor select{user-select:text;-webkit-user-select:text;pointer-events:auto}
+      .editor input{cursor:text}
+      .editor input:focus{border-color:#8cd0a7;background:#17271f}
+      .quick input[type=text]{width:76px;color:var(--mint)}
+      .mapping span{overflow-wrap:anywhere}
       select,input:not([type=checkbox]){padding:5px 6px;border-radius:5px;border:1px solid #ffffff26;background:#202624;min-width:0}
       select{cursor:pointer;max-width:100%}
       input[type=text]{width:82px;text-align:center}input::placeholder{color:#c2cbc6;opacity:.88}
@@ -1008,6 +1027,20 @@
     `;
     shadow.append(style,icon,panel);
     draggable(icon,icon,'icon');draggable(panel,head,'panel');position(icon);
+    page.addEventListener('keydown',event=>{
+      if(!event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||event.isComposing)return;
+      if(event.code!=='KeyX'&&(event.code||event.key?.toLowerCase()!=='x'))return;
+      const target=event.composedPath()[0];
+      if(target?.isContentEditable||target?.closest?.('textarea,select,input:not([type=checkbox]),[role="textbox"]'))return;
+      // Gem checks defaultPrevented. Let it consume the shared shortcut in either load order.
+      if(!document.getElementById('snail-gem')){
+        if(event.defaultPrevented)return;
+        event.preventDefault();event.stopPropagation();
+      }
+      if(event.repeat)return;
+      icon.hidden=!icon.hidden;
+      if(!icon.hidden)position(icon);
+    },true);
     window.addEventListener('resize',()=>{position(icon);position(panel);});
     for(const event of ['keydown','keypress','keyup'])panel.addEventListener(event,e=>{
       e.stopPropagation();
@@ -1018,7 +1051,7 @@
   function shieldEditor(event){
     if(!shadow||event.target!==shadow.host)return;
     const target=event.composedPath()[0];
-    if(target?.matches?.('input,select')&&event.key!=='Escape')event.stopImmediatePropagation();
+    if(target?.matches?.('input:not([type=checkbox]),select')&&event.key!=='Escape')event.stopImmediatePropagation();
   }
   for(const type of ['keydown','keypress','keyup','paste','copy','cut'])page.addEventListener(type,shieldEditor,true);
   connect();
