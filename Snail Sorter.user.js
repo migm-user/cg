@@ -2,7 +2,7 @@
 // @name         Snail Sorter
 // @namespace    Snail Sorter
 // @author       0_"
-// @version      1.1.1
+// @version      1.1.2
 // @description  펫 이름 네 구간 설정·새 펫 자동 작명·인벤토리 및 보관함별 맞춤 정렬 · Alt+X 아이콘 표시 전환
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -181,12 +181,12 @@
   }
   const currentName=pet=>String(pet.name||'').trim().normalize('NFC');
   // Keep valid numbers attached to their owners even if the bag was re-sorted.
-  // Reserve all names first, then release each old name only when it is replaced.
+  // Only a number segment requests unique names. Otherwise pets may share a name.
   function namePlan(list,parts,db,selected) {
+    const numbered=parts.some(p=>p.kind==='number');
     const used=new Map();
     const count=(name,delta)=>used.set(name,(used.get(name)||0)+delta);
-    for(const {pet} of list)count(currentName(pet),1);
-    const numbered=parts.some(p=>p.kind==='number');
+    if(numbered)for(const {pet} of list)count(currentName(pet),1);
     return list.map(({pet,box})=>{
       const old=currentName(pet),before=old||label(db,'Pet',pet.petSpecies);
       const row={pet,box,before,old,selected:selected.has(pet.id)};
@@ -197,7 +197,7 @@
       if(!row.selected)return row;
       if(base.includes(null))return {...row,error:'펫 정보 부족'};
       const species=label(db,'Pet',pet.petSpecies);
-      count(old,-1);
+      if(numbered)count(old,-1);
       const available=name=>name && name!==species && !used.get(name);
       let n=1;
       if(numbered && old && available(old)){
@@ -212,12 +212,12 @@
       }
       if(numbered)while(n<=999&&!available(join(n)))n++;
       const name=join(n);
-      if(n>999||!available(name)){
-        count(old,1);
-        return {...row,error:n>999?'번호 소진':!name?'빈 이름':name===species?'기본 이름':'이름 중복'};
+      if(n>999||!name||name===species){
+        if(numbered)count(old,1);
+        return {...row,error:n>999?'번호 소진':!name?'빈 이름':'기본 이름'};
       }
-      count(name,1);
-      return {...row,bits:build(n),name,change:name!==old,petId:pet.id};
+      if(numbered)count(name,1);
+      return {...row,bits:build(n),name,numbered,change:name!==old,petId:pet.id};
     });
   }
   function itemKey(item) {
@@ -591,7 +591,7 @@
           const id=step.petId,list=pets(data),live=list.find(r=>r.pet.id===id);
           if(!live||currentName(live.pet)!==step.old||live.box!==step.box||
              config.parts.some((p,i)=>p.kind!=='number'&&fragment(p,live.pet,db)!==step.bits[i])||
-             list.some(r=>r.pet.id!==id&&currentName(r.pet)===step.name))
+             (step.numbered&&list.some(r=>r.pet.id!==id&&currentName(r.pet)===step.name)))
             throw Error('펫 정보가 바뀌었습니다. 다시 확인하세요.');
           await command({type:'NamePet',petItemId:id,name:step.name},()=>
             pets(data).some(r=>r.pet.id===id&&currentName(r.pet)===step.name));
@@ -1112,7 +1112,7 @@
     icon.setAttribute('aria-keyshortcuts','Alt+X');
     panel=el('section','panel');panel.hidden=true;panel.setAttribute('aria-label','Snail Sorter');
     head=el('header');badge=el('span','badge');
-    head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.1.1'),btn('×',hide,'square','닫기'));
+    head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.1.2'),btn('×',hide,'square','닫기'));
     function navigate(to){
       tab=to;main.scrollTop=0;
       if(connected()&&!failed)tell(to==='sort'?BOXES[box]+' · 정렬할 순서를 확인하세요.':'게임 연결됨');
