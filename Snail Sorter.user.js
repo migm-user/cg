@@ -2,7 +2,7 @@
 // @name         Snail Sorter
 // @namespace    Snail Sorter
 // @author       0_"
-// @version      1.0.1
+// @version      1.0.2
 // @description  펫 이름 네 구간 설정·새 펫 자동 작명·인벤토리 및 보관함별 맞춤 정렬 · Alt+X 아이콘 표시 전환
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -31,9 +31,9 @@
   const RULES={journal:'도감',price:'가격',type:'분류 순서',species:'종류',name:'이름',rarity:'희귀도',quantity:'수량',max:'최대 레벨',level:'현재 레벨',ability:'능력',mutation:'변이',locked:'잠금'};
   const icons={
     Worm:'🪱',Snail:'🐌',Bee:'🐝',Chicken:'🐔',Bunny:'🐰',Dragonfly:'🪰',Pig:'🐷',Cow:'🐮',Turkey:'🦃',
-    Squirrel:'🐿️',Turtle:'🐢',Goat:'🐐',SnowFox:'❄️🦊',Stoat:'🦦',WhiteCaribou:'🦌',Pony:'🐴',Sheep:'🐑',
-    Horse:'🐎',Ostrich:'🪶',FireHorse:'🔥🐎',Rooster:'🐓',RedFox:'🦊',Phoenix:'🐦‍🔥',Butterfly:'🦋',
-    Peacock:'🦚',Capybara:'🦫',Bat:'🦇',Platypus:'🦆',ThunderWolf:'⚡🐺',Moth:'🌙🦋',Snake:'🐍',Toad:'🐸',
+    Squirrel:'🐿️',Turtle:'🐢',Goat:'🐐',SnowFox:'❄️🦊',Stoat:'🦦',WhiteCaribou:'🦌',Pony:'🐎',Sheep:'🐑',
+    Horse:'🟣🐎',Ostrich:'🪶',FireHorse:'🟠🐎',Rooster:'🐓',RedFox:'🦊',Phoenix:'🐦‍🔥',Butterfly:'🦋',
+    Peacock:'🦚',Capybara:'🦫',Bat:'🦇',Platypus:'🦆',ThunderWolf:'🐺',Moth:'🧊🦋',Snake:'🐍',Toad:'🐸',
     Hedgehog:'🦔',Puffin:'🐧',MuskOx:'🐂'
   };
   const marks={
@@ -933,7 +933,7 @@
     icon.setAttribute('aria-keyshortcuts','Alt+X');
     panel=el('section','panel');panel.hidden=true;panel.setAttribute('aria-label','Snail Sorter');
     head=el('header');badge=el('span','badge');
-    head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.0.1'),btn('×',hide,'square','닫기'));
+    head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.0.2'),btn('×',hide,'square','닫기'));
     function navigate(to){tab=to;main.scrollTop=0;render();}
     tabs=line('tabs',btn('펫 이름',()=>navigate('pet')),btn('정렬',()=>navigate('sort')));
     main=el('main','scroll');footer=el('footer');
