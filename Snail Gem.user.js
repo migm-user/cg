@@ -2,7 +2,7 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.2.4
+// @version      1.2.5
 // @description  내 밭의 샤드·크리스탈 위치별 자동 보충, 전체 설치 및 회수, Anti-AFK 백그라운드 접속 유지
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -21,7 +21,7 @@
 
 (function () {
   'use strict';
-  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.2.4';
+  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.2.5';
   const clone = value => JSON.parse(JSON.stringify(value));
   const finite = Number.isFinite;
   const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
@@ -731,13 +731,14 @@
     button:enabled:hover{background-color:#ffffff1e}
     button:focus-visible{outline:2px solid #fff;outline-offset:2px;z-index:2}
     .tools,.panel,.overlay,.toast{position:fixed;z-index:2147483645}
-    .tools{display:flex;gap:0;user-select:none;touch-action:none;border-radius:22px;box-shadow:0 5px 18px #0005}
-    .tools button{width:44px;height:44px;display:grid;place-items:center;padding:0;font-size:24px;
-      background:#293229ed;touch-action:none;cursor:grab}
-    .tools button:first-child{border-radius:22px 0 0 22px;border-right:0}
-    .tools button:last-child{border-radius:0 22px 22px 0}
-    .tools button:hover{background:#40594b}
-    .tools button:active,header:active{cursor:grabbing}
+    .tools{display:flex;gap:0;z-index:2147483644;user-select:none;touch-action:none}
+    .tools button{flex:none;width:var(--icon-size);height:var(--icon-size);padding:0;
+      border:1px solid #ffffff24;border-radius:50%;background:#293229ed;color:#fff;
+      font:min(24px,calc(var(--icon-size)*.6))/1.45 system-ui,-apple-system,"Malgun Gothic",sans-serif;
+      box-shadow:0 5px 18px #0005;touch-action:none;cursor:grab;transition:background .12s}
+    .tools button:enabled:hover{background:#ffffff13;border-color:#ffffff40}
+    .tools button:focus-visible{outline-color:#6caf84}
+    header:active{cursor:grabbing}
     .tools [aria-busy=true]{border-color:var(--mint);box-shadow:0 0 0 2px #7ceaa344}
     .panel,.dialog{background:#1b2724;border:1px solid #557064;border-radius:16px;
       box-shadow:0 18px 65px #05110d75,0 2px 9px #0004;overflow:auto;overscroll-behavior:contain;
@@ -1043,23 +1044,51 @@
   }
 
   const positions=new Map();
+  // Original Snail 1.11.5 anchors the primary icon, not the bar's left edge.
+  let barBounds;
+  function placeTools(p){
+    const size=Math.min(44,Math.max(1,Math.floor((innerWidth-16)/2)));
+    const x=finite(p?.left)?p.left:innerWidth-60;
+    const reverse=x+size/2>innerWidth/2;
+    const width=2*size, offset=reverse?size:0;
+    const left=Math.max(8,Math.min(innerWidth-width-8,x-offset));
+    let top=Math.max(8,Math.min(innerHeight-size-8,finite(p?.top)?p.top:innerHeight*.35));
+    // When both scripts start at the same default position, keep both reachable.
+    if(!p){
+      const other=document.getElementById('snail-in-cherry')?.shadowRoot?.querySelector('.icon-bar')?.getBoundingClientRect();
+      if(other && other.left<left+width && other.right>left && other.top<top+size && other.bottom>top)
+        top=other.bottom+size+8<=innerHeight?other.bottom:Math.max(8,other.top-size);
+    }
+    barBounds={left,top,right:left+width,bottom:top+size,anchor:left+offset};
+    tools.style.flexDirection=reverse?'row-reverse':'row';
+    tools.style.setProperty('--icon-size',size+'px');
+    tools.style.left=left+'px';tools.style.top=top+'px';
+  }
   function position(node,p=positions.get(node)){
     if(!node||node.hidden)return;
+    if(node===tools)return placeTools(p);
     const w=node.offsetWidth,h=node.offsetHeight;
-    const left=finite(p?.left)?p.left:node===tools?innerWidth-w-16:(innerWidth-w)/2;
-    const top=finite(p?.top)?p.top:node===tools?innerHeight*.35+108:(innerHeight-h)/2;
-    node.style.left=Math.max(8,Math.min(innerWidth-w-8,left))+'px';
-    node.style.top=Math.max(8,Math.min(innerHeight-h-8,top))+'px';
+    let left=Math.max(8,Math.min(innerWidth-w-8,finite(p?.left)?p.left:(innerWidth-w)/2));
+    let top=Math.max(8,Math.min(innerHeight-h-8,finite(p?.top)?p.top:(innerHeight-h)/2));
+    if(!p && barBounds && left<barBounds.right && left+w>barBounds.left && top<barBounds.bottom && top+h>barBounds.top){
+      if(barBounds.left>=w+16)left=barBounds.left-w-8;
+      else if(innerWidth-barBounds.right>=w+16)left=barBounds.right+8;
+      else if(innerHeight-barBounds.bottom>=h+16)top=barBounds.bottom+8;
+      else if(barBounds.top>=h+16)top=barBounds.top-h-8;
+    }
+    node.style.left=left+'px';node.style.top=top+'px';
   }
   function draggable(node,handle,key){
     let drag=null,suppress=false;
     positions.set(node,read(key));
     handle.addEventListener('pointerdown',event=>{
-      if(event.button!==0 || drag || node===panel && event.target.closest('button'))return;
+      if(event.button!==0 || drag || !event.isPrimary || node===panel && event.target.closest('button'))return;
+      const capture=node===tools?event.target.closest('button'):event.target;
+      if(!capture)return;
       suppress=false;
-      const {left,top}=node.getBoundingClientRect();
-      drag={id:event.pointerId,left,top,x:event.clientX,y:event.clientY};
-      event.target.setPointerCapture(event.pointerId);
+      const {left,top}=node===tools?{left:barBounds.anchor,top:barBounds.top}:node.getBoundingClientRect();
+      drag={id:event.pointerId,capture,left,top,x:event.clientX,y:event.clientY};
+      capture.setPointerCapture(event.pointerId);
     });
     handle.addEventListener('pointermove',e=>{
       if(!drag||drag.id!==e.pointerId)return;
@@ -1067,16 +1096,18 @@
       if(!drag.moved && Math.hypot(dx,dy)<4)return;
       drag.moved=true;
       const pos={left:drag.left+dx,top:drag.top+dy};
-      positions.set(node,pos);position(node,pos);
+      if(node!==tools)positions.set(node,pos);
+      position(node,pos);
     });
     function finish(e){
       if(!drag||drag.id!==e.pointerId)return;
-      if(drag.moved && !node.hidden){
-        suppress=true;
-        const {left,top}=node.getBoundingClientRect();
+      const {capture,moved}=drag;drag=null;suppress=!!moved;
+      if(capture.hasPointerCapture(e.pointerId))capture.releasePointerCapture(e.pointerId);
+      if(moved && !node.hidden){
+        const {left,top}=node===tools?{left:barBounds.anchor,top:barBounds.top}:node.getBoundingClientRect();
         positions.set(node,{left,top});write(key,{left,top});
+        if(node===tools)position(panel);
       }
-      drag=null;
     }
     for(const type of ['pointerup','pointercancel','lostpointercapture'])handle.addEventListener(type,finish);
     handle.addEventListener('click',e=>{
@@ -1085,7 +1116,7 @@
   }
   function mount(){
     const host=el('div');host.id='snail-gem';
-    host.dataset.snailVersion=(typeof GM_info!=='undefined'&&GM_info?.script?.version)||'1.2.2';
+    host.dataset.snailVersion=VERSION;
     document.documentElement.append(host);shadow=host.attachShadow({mode:'open'});
     tools=el('div','tools');panel=el('section','panel');panel.hidden=true;
     panel.setAttribute('aria-label','Snail Gem');
@@ -1128,6 +1159,13 @@
     notification=el('div','toast');notification.hidden=true;notification.setAttribute('role','status');
     shadow.append(el('style','',styles),tools,panel,overlay,notification);
     draggable(tools,tools,'tools');draggable(panel,head,'panel');position(tools);
+    // Let Original Snail finish its synchronous positioning before checking overlap.
+    let layoutFrame;
+    function relayout(){
+      if(layoutFrame)return;
+      layoutFrame=requestAnimationFrame(()=>{layoutFrame=null;position(tools);position(panel);});
+    }
+    relayout();
     page.addEventListener('keydown',e=>{
       if(!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented || e.isComposing)return;
       // The physical X key also works when the Korean layout reports ㅌ.
@@ -1139,7 +1177,7 @@
       tools.hidden=!tools.hidden;
       if(!tools.hidden)position(tools);
     },true);
-    window.addEventListener('resize',()=>{position(tools);position(panel);});
+    window.addEventListener('resize',relayout);
     shadow.addEventListener('keydown',e=>{
       e.stopPropagation();
       if(e.key==='Escape'){if(detail)closeDetail();else hide();}
