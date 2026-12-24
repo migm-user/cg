@@ -2,7 +2,7 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.4.1
+// @version      1.4.2
 // @description  샤드·크리스탈 자동 보충, 변이별 3×3 모으기와 원상복구, 작물 심기·화분 담기·옮겨심기, Anti-AFK
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -21,7 +21,7 @@
 
 (function () {
   'use strict';
-  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.4.1';
+  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.4.2';
   const clone = value => JSON.parse(JSON.stringify(value));
   const finite = Number.isFinite;
   const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
@@ -1370,7 +1370,7 @@
     const unavailable=!data.garden[c.field];
     const type=t?.objectType, kind=t?.crystalType;
     const grouped=view==='mutations',i=c.index,ids=c.walk?[]:state?.bySlot.get(i)||[];
-    const fill=ids.length?weatherFill(ids,mutation):'';
+    const fill=grouped&&ids.length?weatherFill(ids,mutation):'';
     const match=grouped&&!!mutation&&ids.includes(mutation);
     const faded=grouped&&!!mutation&&!match&&type==='plant';
     const zone=!c.walk&&state?.plan?.covered.has(i),center=zone&&state.plan.zones.includes(i);
