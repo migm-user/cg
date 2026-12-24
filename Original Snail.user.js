@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.11.3
+// @version      1.11.4
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·단축키·스킨과 설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -14,6 +14,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
+// @grant        GM_openInTab
 // @connect      mg-api.ariedam.fr
 // @connect      magicgarden.gg
 // @connect      discord.com
@@ -30,11 +31,12 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.11.3', KEY = 'snail-in-cherry.settings.v1';
-  // 추천 모드를 추가할 때 이름, 한 줄 설명, 해당 스크립트의 다운로드 주소를 입력합니다.
+  const VERSION = '1.11.4', KEY = 'snail-in-cherry.settings.v1';
+  // 각 모드의 화면 요소 ID와 고정 다운로드 주소를 등록합니다.
   const RECOMMENDED_MODS = [
-    {name:'Snail Gem',description:'크리스탈 설치 관리 모드, Alt+X',url:'https://raw.githubusercontent.com/migm-user/cg/main/Snail%20Gem.user.js'},
-    {name:'Snail Sorter',description:'아이템 정렬 및 펫 네이밍 획일화 모드, Alt+X',url:'https://raw.githubusercontent.com/migm-user/cg/main/Snail%20Sorter.user.js'},
+    {name:'Original Snail',description:'편의성 모드, 항상 표시',hostId:'snail-in-cherry',url:'https://raw.githubusercontent.com/migm-user/cg/main/Original%20Snail.user.js'},
+    {name:'Snail Gem',description:'크리스탈 설치 관리 모드, Alt+X',hostId:'snail-gem',url:'https://raw.githubusercontent.com/migm-user/cg/main/Snail%20Gem.user.js'},
+    {name:'Snail Sorter',description:'아이템 정렬 및 펫 네이밍 획일화 모드, Alt+X',hostId:'snail-sorter',url:'https://raw.githubusercontent.com/migm-user/cg/main/Snail%20Sorter.user.js'},
   ];
   const API = 'https://mg-api.ariedam.fr';
   const FIELDS = { Seed: 'species', Egg: 'eggId', Tool: 'toolId', Decor: 'decorId' };
@@ -2649,12 +2651,70 @@
     placePanel();
   }
   const SHOP_BADGES={Seed:['Seed Shop','#97c786'],Tool:['Tool Shop','#c7bb9d'],Rain:['Rain','#87bfee'],Snow:['Snow','#b0dbe6'],Thunder:['Thunderstorm','#e3cc78'],Dawn:['Dawn','#eea7bc'],Amber:['Amber Moon','#e4b16e'],Spooky:['Spooky Shop','#c3a1e9'],Apology:['Apology Shop','#9fcac6']};
+  const numericVersion=value=>typeof value==='string'&&/^\d{1,9}(?:\.\d{1,9}){0,7}$/.test(value);
+  function installedModVersion({hostId}){
+    if(hostId==='snail-in-cherry')return VERSION;
+    const host=document.getElementById(hostId);
+    // null means absent in this tab. Older Gem builds signal presence but expose no version.
+    if(!host)return hostId==='snail-gem'&&page.__snailGemInstalled?'':null;
+    const version=host.dataset.snailVersion || (hostId==='snail-sorter'&&host.shadowRoot?.querySelector('header small')?.textContent.trim());
+    return numericVersion(version)?version:'';
+  }
+  function compareVersions(a,b){
+    const left=a.split('.').map(Number),right=b.split('.').map(Number);
+    for(let i=0;i<Math.max(left.length,right.length);i++){
+      const diff=(left[i]||0)-(right[i]||0);
+      if(diff)return diff;
+    }
+    return 0;
+  }
+  async function publishedVersion(mod){
+    const response=await request(mod.url,{headers:{Range:'bytes=0-2047','Cache-Control':'no-cache'}});
+    if(![200,206].includes(response.status))throw Error('버전 확인 실패 · HTTP '+response.status);
+    const header=response.responseText?.slice(0,2048).trimStart().split('// ==/UserScript==')[0]||'';
+    const name=header.match(/^\/\/[ \t]+@name[ \t]+(.+)$/m)?.[1].trim();
+    const version=header.match(/^\/\/[ \t]+@version[ \t]+(\S+)/m)?.[1];
+    if(!header.startsWith('// ==UserScript==')||name!==mod.name||!numericVersion(version))
+      throw Error('배포 파일에서 이름과 버전을 확인할 수 없습니다.');
+    return version;
+  }
+  function modLink(mod,label){
+    return el('a',{class:'primary mod-install',href:mod.url,target:'_blank',rel:'noopener noreferrer',
+      text:label,ariaLabel:mod.name+' '+label,title:'새 탭에서 스크립트 열기'});
+  }
+  async function checkModUpdate(mod,control){
+    if(control.disabled)return;
+    const current=installedModVersion(mod);
+    if(current===null){control.replaceWith(modLink(mod,'설치하기'));return;}
+    control.disabled=true;control.textContent='확인 중';
+    const active=()=>control.isConnected&&!panel.hidden&&view==='recommendations';
+    try{
+      if(current){
+        report(mod.name+' · 최신 버전 확인 중');
+        const latest=await publishedVersion(mod);
+        if(!active())return;
+        const diff=compareVersions(current,latest);
+        if(diff===0){report(`${mod.name} · 이미 최신 버전입니다. (v${current})`);return;}
+        if(diff>0){report(`${mod.name} · 설치 버전(v${current})이 배포 버전(v${latest})보다 높습니다.`);return;}
+        report(`${mod.name} · v${current} → v${latest} · 새 탭에서 업데이트를 확인하세요.`);
+      }else report(mod.name+' · 설치 버전을 읽을 수 없어 스크립트 관리자에서 확인합니다.');
+      // Only the preconfigured URL is opened. Remote metadata never supplies code or a target URL.
+      if(typeof GM_openInTab==='function')GM_openInTab(mod.url,{active:true,insert:true});
+      else modLink(mod,'업데이트').click();
+    }catch(error){
+      if(active())report(mod.name+' · '+error.message);
+    }finally{
+      control.disabled=false;control.textContent='업데이트';
+    }
+  }
   function renderRecommendations() {
     const list=el('div',{class:'mod-list'});
-    for(const {name,description,url} of RECOMMENDED_MODS) {
-      const link=el('a',{class:'primary mod-install',href:url,target:'_blank',rel:'noopener noreferrer',
-        text:'설치하기',ariaLabel:name+' 설치하기',title:'새 탭에서 설치 페이지 열기'});
-      list.append(el('article',{class:'mod-card'},el('strong',{text:name}),link,el('small',{text:description})));
+    for(const mod of RECOMMENDED_MODS) {
+      const version=installedModVersion(mod);
+      const control=version===null?modLink(mod,'설치하기'):el('button',{type:'button',class:'primary mod-install',
+        text:'업데이트',ariaLabel:mod.name+' 업데이트',onclick:e=>void checkModUpdate(mod,e.currentTarget)});
+      list.append(el('article',{class:'mod-card'},el('div',{},el('strong',{text:mod.name}),
+        version?el('span',{class:'mod-version',text:'v'+version}):null),control,el('small',{text:mod.description})));
     }
     content.append(list);
   }
@@ -3684,6 +3744,7 @@
       .mod-list{display:grid;gap:7px;padding-top:2px}
       .mod-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 10px;background:#ffffff05;border:1px solid #ffffff1b;border-radius:6px;padding:9px 10px;overflow-wrap:anywhere}
       .mod-card strong{font-size:13px}.mod-card small{grid-column:1/-1;margin:0;color:#b6c6bd}
+      .mod-version{display:inline-block;font-size:10px;color:#a3c8ac;margin-left:6px}
       .mod-install{border:1px solid #6a9876;border-radius:5px;padding:4px 9px;font-size:11px;text-decoration:none;white-space:nowrap}
       .mod-install:focus-visible{outline:2px solid #94cfaa;outline-offset:2px}
       .hotkeys .key-tip{margin:3px 1px 10px;line-height:1.65}.key-help{margin:10px 0 4px;color:#c0cfc5}
