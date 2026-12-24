@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.12.3
+// @version      1.12.4
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·단축키·설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.12.3', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.12.4', KEY = 'snail-in-cherry.settings.v1';
   // 각 모드의 화면 요소 ID와 고정 다운로드 주소를 등록합니다.
   const RECOMMENDED_MODS = [
     {name:'Original Snail',description:'편의성 모드, 항상 표시',hostId:'snail-in-cherry',url:'https://raw.githubusercontent.com/migm-user/cg/main/Original%20Snail.user.js'},
@@ -3836,7 +3836,7 @@
       .ui-icon{display:block;flex:none;pointer-events:none}
       .icon-bar{position:fixed;display:flex;z-index:2147483644;touch-action:none;user-select:none}
       .icon{display:grid;place-items:center;flex:none;width:var(--icon-size);height:var(--icon-size);padding:0;border-radius:50%;background:var(--bar);color:var(--blue);box-shadow:0 4px 12px #0005;touch-action:none;cursor:grab}
-      .icon:first-child{background:var(--accent);color:white}.icon:hover{background:var(--soft)}
+      .icon:hover{background:var(--soft)}
       .panel,.crop-window,.forecast-window{position:fixed;right:76px;top:68px;width:340px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line);border-radius:6px;box-shadow:0 14px 32px -9px #03071270,0 3px 8px #0002;z-index:2147483645;overflow:hidden}
       .panel.home{width:246px}
       header{flex:none;cursor:move;touch-action:none;user-select:none}
