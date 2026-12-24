@@ -2,7 +2,7 @@
 // @name         Snail Sorter
 // @namespace    Snail Sorter
 // @author       0_"
-// @version      1.0.2
+// @version      1.1.0
 // @description  펫 이름 네 구간 설정·새 펫 자동 작명·인벤토리 및 보관함별 맞춤 정렬 · Alt+X 아이콘 표시 전환
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -28,7 +28,8 @@
   const BOXES={inventory:'인벤토리',PetHutch:'펫 보관함',SeedSilo:'씨앗 보관함',DecorShed:'장식 보관함',ToolShack:'도구 보관함',FeedingTrough:'먹이통'};
   const TYPES={Seed:'씨앗',Egg:'알',Pet:'펫',Produce:'작물',Plant:'화분',Tool:'도구',Decor:'장식'};
   const CATEGORIES={ability:'능력',Pet:'종류',max:'최대 레벨',number:'번호',level:'현재 레벨',rarity:'희귀도',mutation:'변이',Egg:'출신 알',text:'직접 입력',none:'비우기'};
-  const RULES={journal:'도감',price:'가격',type:'분류 순서',species:'종류',name:'이름',rarity:'희귀도',quantity:'수량',max:'최대 레벨',level:'현재 레벨',ability:'능력',mutation:'변이',locked:'잠금'};
+  const RULES={type:'종류',journal:'도감',price:'가격',species:'품목명',name:'이름',rarity:'희귀도',quantity:'수량',max:'최대 레벨',level:'현재 레벨',ability:'능력',mutation:'변이',locked:'잠금'};
+  const STORAGE_TYPE={PetHutch:'Pet',SeedSilo:'Seed',DecorShed:'Decor',ToolShack:'Tool',FeedingTrough:'Produce'};
   const icons={
     Worm:'🪱',Snail:'🐌',Bee:'🐝',Chicken:'🐔',Bunny:'🐰',Dragonfly:'🪰',Pig:'🐷',Cow:'🐮',Turkey:'🦃',
     Squirrel:'🐿️',Turtle:'🐢',Goat:'🐐',SnowFox:'❄️🦊',Stoat:'🦦',WhiteCaribou:'🦌',Pony:'🐎',Sheep:'🐑',
@@ -91,7 +92,7 @@
     return {max,level};
   }
   function defaults(box) {
-    return {order:Object.keys(TYPES),rules:(box==='inventory'?['type','journal']:['journal']).map(key=>({key,desc:false}))};
+    return {order:Object.keys(TYPES),front:[],rules:(box==='inventory'?['type','journal']:['journal']).map(key=>({key,desc:false}))};
   }
   function settings(raw={}) {
     const parts=['ability','Pet','max','number'].map((fallback,i)=>{
@@ -104,7 +105,13 @@
       if(!Array.isArray(source?.rules)||!Array.isArray(source.order)||!own(BOXES,box))continue;
       const order=[...new Set([...source.order,...Object.keys(TYPES)])].filter(t=>own(TYPES,t));
       const rules=source.rules.filter(r=>own(RULES,r?.key)).map(r=>({key:r.key,desc:r.desc===true}));
-      if(rules.length)sorts[box]={order,rules};
+      const front=[];
+      for(const pin of Array.isArray(source.front)?source.front:[]){
+        if(!own(TYPES,pin?.type)||typeof pin.id!=='string'||!pin.id)continue;
+        if(pin.key!=null&&(typeof pin.key!=='string'||!pin.key))continue;
+        if(!front.some(v=>samePin(v,pin)))front.push(pin);
+      }
+      if(rules.length)sorts[box]={order,rules,front};
     }
     return {parts,sorts,auto:raw?.auto===true};
   }
@@ -240,7 +247,7 @@
     const type=item.itemType,id=item.petSpecies||item.species||item.toolId||item.decorId||item.eggId;
     const meta=db[type]?.[id],key=itemKey(item);
     const species=meta?.name||id;
-    return {key,id,species,name:item.name||species,type:rank(order,type),journal:journal(db,type,id),
+    return {key,id,itemType:type,species,name:item.name||species,type:rank(order,type),journal:journal(db,type,id),
       price:meta?.price,rarity:rank(db.rarities,meta?.rarity),quantity:item.quantity??1,
       ability:label(db,'ability',ability(item))||undefined,mutation:label(db,'mutation',mutation(item))||undefined,
       locked:Number(locks.has(key)||!!(item.locked||item.isLocked)),...levels(item,db)};
@@ -260,6 +267,20 @@
     for(let i=to.length-1;i>=0;i--)if(!keep.has(to[i]))steps.push({itemId:to[i],beforeItemId:to[i+1]});
     return steps;
   }
+  function samePin(a,b){
+    return a.type===b.type&&a.id===b.id&&a.key===b.key;
+  }
+  function frontRank(front,row){
+    // A single pet or item can have its own position ahead of, or after, its group.
+    let group;
+    for(let i=0;i<front.length;i++){
+      const pin=front[i];
+      if(pin.type!==row.itemType||pin.id!==row.id)continue;
+      if(pin.key===row.key)return i;
+      if(pin.key==null)group=i;
+    }
+    return group;
+  }
   function sortPlan(data,box,profile,db){
     const items=boxItems(data,box);
     if(!items)return {error:'보관함이 없거나 연결 대기 중입니다.'};
@@ -267,7 +288,11 @@
     if(from.some(k=>typeof k!=='string'||!k)||new Set(from).size!==items.length)return {error:'항목 ID가 없거나 중복되어 정렬할 수 없습니다.'};
     const locks=new Set(data.inventory.favoritedItemIds||[]);
     const rows=items.map(i=>itemInfo(i,db,profile.order,locks));
+    for(const row of rows)row.front=frontRank(profile.front||[],row);
     rows.sort((a,b)=>{
+      const priority=compare(a.front,b.front);
+      if(priority)return priority;
+      // As in Excel, only a tie goes on to the next level. Equal rows keep their order.
       for(const {key,desc} of profile.rules){
         const d=compare(a[key],b[key],desc);
         if(d)return d;
@@ -392,6 +417,7 @@
   let panel,icon,head,main,footer,badge,runButton,stopButton,note,summary,listView,segments,preview,shadow;
   let tab='pet',partIndex=0,box='inventory',scope='all',includeNamed=false,excluded=new Set(),focusPet='';
   let editing=false,search='',review=null;
+  let sortDetail='',pinFilter='',pinType='all',frontView;
   const profileKey=()=> 'profile.'+account;
   const save=()=>{
     if(account)write(profileKey(),config);
@@ -933,7 +959,7 @@
     icon.setAttribute('aria-keyshortcuts','Alt+X');
     panel=el('section','panel');panel.hidden=true;panel.setAttribute('aria-label','Snail Sorter');
     head=el('header');badge=el('span','badge');
-    head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.0.2'),btn('×',hide,'square','닫기'));
+    head.append(el('strong','grow','Snail Sorter'),badge,el('small','','1.1.0'),btn('×',hide,'square','닫기'));
     function navigate(to){tab=to;main.scrollTop=0;render();}
     tabs=line('tabs',btn('펫 이름',()=>navigate('pet')),btn('정렬',()=>navigate('sort')));
     main=el('main','scroll');footer=el('footer');
