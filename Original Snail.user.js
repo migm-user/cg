@@ -2,7 +2,7 @@
 // @name         Original Snail
 // @namespace    Original Snail
 // @author       0_"
-// @version      1.12.5
+// @version      1.12.6
 // @description  독립 상점 구매·알 심기·부화·펫 판매·펫 먹이·펫 성장·화분 담기·변이 지우기·인벤토리 잠금·작물 관리·작물 보존·일기 예보·단축키·설정 백업
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -30,7 +30,7 @@
 (function () {
   'use strict';
   // Preserve the namespace, storage keys and DOM bridge when renaming/updating.
-  const VERSION = '1.12.5', KEY = 'snail-in-cherry.settings.v1';
+  const VERSION = '1.12.6', KEY = 'snail-in-cherry.settings.v1';
   // 각 모드의 화면 요소 ID와 고정 다운로드 주소를 등록합니다.
   const RECOMMENDED_MODS = [
     {name:'Original Snail',description:'편의성 모드, 항상 표시',hostId:'snail-in-cherry',url:'https://raw.githubusercontent.com/migm-user/cg/main/Original%20Snail.user.js'},
@@ -2701,7 +2701,9 @@
     const host=document.getElementById(hostId);
     // null means absent in this tab. Older Gem builds signal presence but expose no version.
     if(!host)return hostId==='snail-gem'&&page.__snailGemInstalled?'':null;
-    const version=host.dataset.snailVersion || (hostId==='snail-sorter'&&host.shadowRoot?.querySelector('header small')?.textContent.trim());
+    // Sorter's header includes a display prefix (v1.2.1). Keep comparisons numeric.
+    const raw=host.dataset.snailVersion || (hostId==='snail-sorter'?host.shadowRoot?.querySelector('header small')?.textContent:'');
+    const version=raw?.trim().replace(/^v/i,'');
     return numericVersion(version)?version:'';
   }
   function compareVersions(a,b){
