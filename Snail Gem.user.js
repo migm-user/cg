@@ -2,7 +2,7 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.5.0
+// @version      1.5.1
 // @description  샤드·크리스탈 자동 보충, 변이별 3×3 모으기와 원상복구, 작물 심기·화분 담기·옮겨심기, Anti-AFK
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
@@ -21,7 +21,7 @@
 
 (function () {
   'use strict';
-  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.5.0';
+  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.5.1';
   const clone = value => JSON.parse(JSON.stringify(value));
   const finite = Number.isFinite;
   const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
@@ -227,16 +227,24 @@
   const lockedItem=(inv,item)=>!Array.isArray(inv.favoritedItemIds)||item.locked||item.isLocked||item.favorited||
     [item.id,itemId(item)].some(id=>id&&inv.favoritedItemIds.includes(id));
   function usablePots(inv){
-    const first=inv.items.find(i=>isPot(i)&&quantity(i));
-    if(!first)throw Error('가방에 화분(Planter Pot)이 필요합니다.');
-    if(lockedItem(inv,first))throw Error('가방에서 화분 잠금을 확인하세요.');
+    // The game consumes stacks in order. Never count past a locked stack.
+    let available=0;
+    for(const item of inv.items){
+      if(!isPot(item)||!quantity(item))continue;
+      if(lockedItem(inv,item)){
+        if(!available)throw Error('가방에서 화분 잠금을 확인하세요.');
+        break;
+      }
+      available+=quantity(item);
+    }
+    if(!available)throw Error('가방에 화분(Planter Pot)이 필요합니다.');
     const capacity=Number(inv.capacitySlots??inv.maxSlots??100);
     if(!Number.isSafeInteger(capacity)||inventoryBagCount(inv)>=capacity)throw Error('가방에 빈칸 한 칸이 필요합니다.');
-    return quantity(first);
+    return available;
   }
 
   // JH_Manager wolfLayout: clamp the centre within each bed, then fill
-  // non-overlapping squares. Keep plants already inside a chosen square.
+  // non-overlapping squares in order, starting at the selected location.
   function centreOf(i){
     const inner=n=>Math.max(1,Math.min(8,n));
     return inner(Math.floor(i/20))*20+(i%20>=10?10:0)+inner(i%10);
@@ -255,22 +263,32 @@
       if(centreOf(i)!==i)continue;
       const square=[-21,-20,-19,-1,0,1,19,20,21].map(d=>i+d);
       const free=square.filter(k=>tiles[k]==null&&!plan['D'+k]);
-      const capacity=free.length+square.filter(k=>targets.has(k)).length;
-      if(capacity)candidates.push({i,square,free,capacity});
+      const existing=square.filter(k=>targets.has(k));
+      const capacity=free.length+existing.length;
+      if(capacity)candidates.push({i,square,free,existing,capacity});
     }
     candidates.sort((a,b)=>Number(b.i===first)-Number(a.i===first)||b.capacity-a.capacity||rank(a.i)-rank(b.i)||a.i-b.i);
-    let capacity=0;
+    const staying=new Set();
+    let remaining=targets.size;
     for(const z of candidates){
-      if(capacity>=targets.size)break;
+      if(!remaining)break;
       if(z.square.some(i=>covered.has(i)))continue;
-      zones.push(z.i);capacity+=z.capacity;
+      zones.push(z.i);
       z.square.forEach(i=>covered.add(i));
       const distance=i=>Math.abs(dirt(i).x-dirt(z.i).x)+Math.abs(dirt(i).y-dirt(z.i).y);
-      open.push(...z.free.sort((a,b)=>distance(a)-distance(b)||a-b));
+      const nearest=(a,b)=>distance(a)-distance(b)||a-b;
+      // Only keep as many existing plants as this square needs. Surplus plants
+      // in the last square can fill earlier holes without reusing any source tile.
+      const needed=Math.min(remaining,z.capacity);
+      const keep=z.existing.sort(nearest).slice(0,needed);
+      keep.forEach(i=>staying.add(i));
+      open.push(...z.free.sort(nearest).slice(0,needed-keep.length));
+      remaining-=needed;
     }
-    const far=[...targets.values()].filter(t=>!covered.has(t.slot)).sort((a,b)=>rank(b.slot)-rank(a.slot)||a.slot-b.slot);
-    const moves=far.slice(0,open.length).map((t,i)=>({...t,dest:open[i]}));
-    return {moves,zones,covered,count:targets.size,unplaced:far.length-moves.length};
+    const sources=[...targets.values()].filter(t=>!staying.has(t.slot))
+      .sort((a,b)=>rank(b.slot)-rank(a.slot)||a.slot-b.slot);
+    const moves=sources.slice(0,open.length).map((t,i)=>({...t,dest:open[i]}));
+    return {moves,zones,covered,count:targets.size,unplaced:remaining};
   }
 
   if(typeof module!=='undefined' && module.exports && typeof window==='undefined'){
