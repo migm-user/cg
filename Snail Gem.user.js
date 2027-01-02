@@ -2,8 +2,8 @@
 // @name         Snail Gem
 // @namespace    Snail Gem
 // @author       0_"
-// @version      1.5.1
-// @description  샤드·크리스탈 자동 보충, 변이별 3×3 모으기와 원상복구, 작물 심기·화분 담기·옮겨심기, Anti-AFK
+// @version      1.6.0
+// @description  샤드·크리스탈 자동 보충, 변이별 3×3 모으기와 원상복구, 작물 심기·화분 담기·옮겨심기·파괴, Anti-AFK
 // @match        https://1227719606223765687.discordsays.com/*
 // @match        https://magiccircle.gg/r/*
 // @match        https://magicgarden.gg/r/*
@@ -21,7 +21,7 @@
 
 (function () {
   'use strict';
-  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.5.1';
+  const VERSION=(typeof GM_info!=='undefined' && GM_info?.script?.version) || '1.6.0';
   const clone = value => JSON.parse(JSON.stringify(value));
   const finite = Number.isFinite;
   const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
@@ -461,6 +461,7 @@
       pending?.fail('계정 연결이 변경되었습니다.');
       account=id;
       anchor=null;mutation='';selectedCrops.clear();dragCrop=null;
+      destroySelection.clear();destroyable.clear();
       const scale=id?read('zoom.'+id,100):100;
       zoom=finite(scale)&&scale>=75&&scale<=180?scale:100;
       paused=false;
@@ -516,7 +517,7 @@
       }
       else if(/^garden(?:\/(?:boardwalkTileObjects|tileObjects)(?:\/\d+(?:\/(?:objectType|species|crystalType|decorId|eggId))?)?)?$/.test(field))
         mapDirty=dirty=true;
-      else if((view!=='edit'||busy==='plant')&&/^garden\/tileObjects\/\d+\/(?:plantedAt|slots(?:\/\d+(?:\/mutations(?:\/.*)?)?)?)$/.test(field))
+      else if((view!=='edit'||busy==='plant')&&/^garden\/tileObjects\/\d+\/(?:plantedAt|slots(?:\/\d+(?:\/(?:locked|preserved|mutations(?:\/.*)?))?)?)$/.test(field))
         mapDirty=dirty=true;
       else if(field.endsWith('/remainingActiveSeconds')){
         tick=true;
@@ -930,6 +931,72 @@
       check();report(species+' 심기 완료',true);
     });
   }
+  // Destruction is scoped to the plants actually shown when the action was requested.
+  const destroySelection=new Map(),destroyable=new Map();
+  let destroyRunning=false;
+  function shovelProblem(){
+    const inv=data.inventory,shovel=inv.items.find(i=>i?.itemType==='Tool'&&i.toolId==='Shovel'&&quantity(i));
+    if(!shovel)return '가방에 정원 삽(Garden Shovel)이 필요합니다.';
+    return lockedItem(inv,shovel)?'가방에서 정원 삽의 잠금을 확인하세요.':'';
+  }
+  function destructionBlock(t){
+    if(t?.objectType!=='plant'||!plantStamp(t))return '작물 정보 확인 대기';
+    if(t.slots.some(s=>s?.locked))return '잠긴 열매가 있습니다.';
+    return '';
+  }
+  function toggleDestroy(indices){
+    if(view!=='destroy'||busy||!connected()||!indices.length)return;
+    const clear=indices.every(i=>destroySelection.has(i));
+    for(const i of indices){
+      const crop=destroyable.get(i);
+      if(clear)destroySelection.delete(i);
+      else if(crop&&crop.stamp===plantStamp(garden()[i]))destroySelection.set(i,crop.stamp);
+    }
+    mapDirty=true;paint();
+  }
+  function destroyCrops(mode,index){
+    if(view!=='destroy'||busy||!connected()||shovelProblem())return;
+    const single=mode==='single',except=mode==='except';
+    if(!single&&!destroySelection.size)return;
+    const targets=[...destroyable.values()].filter(t=>single?t.index===index:
+      (destroySelection.get(t.index)===t.stamp)!==except);
+    if(!targets.length)return;
+    plantJob(async check=>{
+      const tool=shovelProblem();
+      if(tool)throw Error(tool);
+      if(!single){
+        const counts=new Map();
+        for(const t of targets)counts.set(t.species,(counts.get(t.species)||0)+1);
+        const message=[except?'체크한 작물은 남기고 나머지를 파괴합니다.':'체크한 작물만 파괴합니다.',
+          '파괴 대상 · '+[...counts].map(([id,n])=>id+' '+n+'포기').join(', '),
+          '총 '+targets.length+'포기와 달린 열매가 사라집니다. 되돌릴 수 없습니다.'];
+        if(targets.some(t=>t.preserved))message.push('보존된 열매도 포함되어 있습니다.');
+        if(!page.confirm(message.join('\n')))return;
+      }
+      destroyRunning=true;
+      let done=0;
+      try{
+        for(const target of targets){
+          check();
+          if(stopPlants||view!=='destroy'||!visible())break;
+          const i=target.index,live=garden()[i];
+          if(destructionBlock(live)||plantStamp(live)!==target.stamp||
+             reserved(readBook(),i)||(!target.preserved&&live.slots.some(s=>s?.preserved)))continue;
+          const problem=shovelProblem();
+          if(problem)throw Error(problem);
+          report(dirt(i).label+' · '+target.species+' 파괴 중');
+          await command({type:'RemoveGardenObject',slot:i,slotType:'Dirt'},
+            d=>!!d.garden?.tileObjects&&d.garden.tileObjects[i]==null);
+          check();done++;
+          destroySelection.delete(i);
+        }
+        if(!single&&done===targets.length)destroySelection.clear();
+        report(done===targets.length?(single?targets[0].species+' 파괴 완료':'작물 파괴 완료'):
+          (stopPlants?'파괴 중지':'상태가 바뀐 작물은 건너뛰었습니다.')+' · '+done+'포기 파괴',true);
+      }finally{destroyRunning=false;}
+    });
+  }
+
   function gather(){
     const selected=mutation,point=anchor,crops=new Set(selectedCrops);
     plantJob(async(check,book)=>{
@@ -1015,7 +1082,8 @@
     header strong{font-size:15px;letter-spacing:-.045em;white-space:nowrap;font-weight:700}
     .version{color:var(--sub);font-size:10px;font-weight:500;letter-spacing:0}
     .close{display:grid;place-items:center;border:0;padding:0;width:26px;height:26px;color:var(--sub);background:none;flex:none}
-    .tabs{display:flex;flex-direction:column;align-items:stretch;width:51px;padding:8px 4px;gap:6px;background:var(--bar);flex:none}
+    .tabs{display:flex;flex-direction:column;align-items:stretch;width:51px;padding:8px 4px;gap:6px;background:var(--bar);flex:none;overflow:auto}
+    .tabs button{flex-shrink:0}
     .tabs button{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;height:53px;padding:0;background:none;color:#b2bfd4;font-size:11px;font-weight:600;white-space:nowrap;border:none}
     .tabs button:enabled:hover{background:var(--slot);color:white}
     .tabs button[aria-pressed=true]{background:var(--accent);color:white;font-weight:700}
@@ -1030,8 +1098,21 @@
     .panel{width:calc(77px + var(--field-width,533px))}
     .panel.managing{width:610px}
     .map{min-width:var(--field-width,533px)}
-    .panel:not([data-view=edit]) .caption,.panel:not([data-view=mutations]) :is(.gather-options,.note,.mut-actions),
-    .panel:not([data-view=crops]) .crop-help,.panel[data-view=edit] .inspect{display:none}
+    .panel:not([data-view=edit]) .caption,.panel:not([data-view=mutations]) :is(.gather-options:not(.destroy-options),.note,.mut-actions),
+    .panel:not([data-view=crops]) .crop-help,.panel:is([data-view=edit],[data-view=destroy]) .inspect,
+    .panel:not([data-view=destroy]) :is(.destroy-options,.destroy-help,.destroy-actions){display:none}
+    .panel[data-view=destroy] .destroy-tab{background:#a53846}
+    .destroy-help{color:var(--sub);font-size:11px;margin:9px 0}
+    .destroy-help.warning{color:#ffb5bd}
+    .destroy-actions .except{border-color:#834651;background:#302328;color:#ffb5bd}
+    .destroy-actions .destroy-selected{background:#ad3747;border-color:#ca5866;color:white}
+    .destroy-actions .destroy-selected:enabled:hover{background:#c74455}
+    .filters.destroy-kinds button[aria-pressed=true]{background:#542c37;border-color:#ef8791;color:#ffd1d5}
+    .destroy-kinds button[aria-pressed=mixed]{border-color:#ef8791;border-style:dashed;color:#ffbec5}
+    .panel[data-view=destroy] .plant:disabled{filter:grayscale(.8) brightness(.75)}
+    .panel[data-view=destroy] .plant[aria-pressed=true]:after{background:#9d3044cd;box-shadow:inset 0 0 0 1px #ffc2c9}
+    .cell .crop-check{position:absolute;width:78%;height:78%;color:white;filter:drop-shadow(0 1px 1px #17030b);pointer-events:none}
+    .cell[aria-pressed=true] img{opacity:.28}
     .gather-options{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 10px;margin-bottom:10px;align-items:start}
     .filter-label{font-size:11px;color:var(--sub);padding-top:5px}
     .filters{display:flex;flex-wrap:wrap;gap:5px;max-height:112px;overflow:auto;overscroll-behavior:contain}
@@ -1093,7 +1174,7 @@
     .cell:disabled{opacity:1}.cell{border-radius:1px}
     .cell:after{background:var(--fill,#12172363)}.walk:after{background:var(--fill,#221d285c)}
     .caption{flex-direction:column;align-items:stretch;gap:0}
-    :is(.batch,.mut-actions) button{display:flex;align-items:center;justify-content:center;gap:5px;flex:1;font-weight:600;min-height:33px;white-space:nowrap}
+    :is(.batch,.mut-actions,.destroy-actions) button{display:flex;align-items:center;justify-content:center;gap:5px;flex:1;font-weight:600;min-height:33px;white-space:nowrap}
     .once,.gather{background:var(--accent);border-color:transparent}.once:enabled:hover,.gather:enabled:hover{background:#4b70ce}
     .remove{background:#302328;color:#ffb5b7;border-color:#633b43}
     .remove:enabled:hover{background:#472c34;border-color:#975665}
@@ -1128,6 +1209,7 @@
       .workspace{flex-direction:column}
     .tabs{width:auto;flex-direction:row;padding:5px 10px}
     .tabs button{flex:1;flex-direction:row;height:31px}
+    .destroy-actions button{padding:5px 2px;font-size:11px}
     .tabs svg{width:15px}
       .panel{width:610px}
       .map{min-width:var(--mobile-width,191.667%)}
@@ -1145,9 +1227,14 @@
   `;
 
   let mutationTab,cropTab,gatherOptions,cropOptions,filters,mutNote,mutActions,inspectLine,cropHelp,gatherBtn,returnBtn,stopBtn;
+  let destroyTab,destroyOptions,destroyKinds,destroyHelp,destroyActions,exceptBtn,destroyBtn,destroyStop;
   let hasReturns=false,hasMoves=false;
-  const tabLabels={edit:'수정',mutations:'변이',crops:'작물'};
+  const tabLabels={edit:'수정',mutations:'변이',crops:'작물',destroy:'파괴'};
   function showField(next){
+    if(view==='destroy'&&next!==view){
+      if(destroyRunning)stopPlants=true;
+      destroySelection.clear();destroyable.clear();
+    }
     closeDetail();view=next;dragCrop=null;mapDirty=true;
     setView(false);paint();
   }
@@ -1167,8 +1254,66 @@
     stopBtn=btn('중지','remove',()=>{stopPlants=true;stopBtn.disabled=true;});
     mutActions.append(returnBtn,gatherBtn,stopBtn);
     cropHelp=el('div','crop-help','빈칸 클릭 · 식물 / 씨앗 심기　 작물 우클릭 · 화분에 담기　 드래그 · 옮겨심기');
-    body.append(gatherOptions,board,inspectLine,mutNote,mutActions,cropHelp);
+    makeDestroyControls();
+    body.append(gatherOptions,destroyOptions,board,inspectLine,mutNote,mutActions,cropHelp,destroyHelp,destroyActions);
   }
+  function makeDestroyControls(){
+    destroyOptions=el('div','gather-options destroy-options');
+    destroyKinds=el('div','filters destroy-kinds');
+    destroyKinds.setAttribute('role','group');destroyKinds.setAttribute('aria-label','파괴할 작물 선택');
+    destroyOptions.append(el('b','filter-label','작물 선택'),destroyKinds);
+    destroyHelp=el('div','destroy-help');
+    destroyActions=el('div','actions destroy-actions');
+    exceptBtn=btn('제외하고 파괴','except',()=>destroyCrops('except'));
+    exceptBtn.title='체크한 작물은 남기고 체크하지 않은 작물을 파괴합니다.';
+    destroyBtn=btn('선택한 작물 파괴','destroy-selected',()=>destroyCrops('selected'));
+    destroyBtn.title='체크한 작물만 파괴합니다.';
+    destroyStop=btn('파괴 중지','remove',()=>{stopPlants=true;destroyStop.disabled=true;});
+    destroyActions.append(exceptBtn,destroyBtn,destroyStop);
+  }
+  function drawDestroy(){
+    const kinds=new Map(),protectedSlots=new Set(),reasons=new Map();
+    destroyable.clear();
+    let error='';
+    try{
+      for(const e of readBook().entries){
+        protectedSlots.add(e.slot);protectedSlots.add(e.dest);
+      }
+    }catch(e){error=e.message;}
+    for(let i=0;i<200;i++){
+      const t=garden()[i];
+      if(t?.objectType!=='plant'||!t.species)continue;
+      if(!kinds.has(t.species))kinds.set(t.species,[]);
+      const reason=error||(protectedSlots.has(i)?'원상복구 예약':destructionBlock(t));
+      if(reason){reasons.set(i,reason);continue;}
+      const crop={index:i,stamp:plantStamp(t),species:t.species,preserved:t.slots.some(s=>s?.preserved)};
+      destroyable.set(i,crop);kinds.get(t.species).push(i);
+    }
+    for(const [i,stamp] of destroySelection)if(destroyable.get(i)?.stamp!==stamp)destroySelection.delete(i);
+    const names=[...kinds.keys()].sort(),key=JSON.stringify(names);
+    if(destroyKinds.dataset.list!==key){
+      destroyKinds.dataset.list=key;destroyKinds.replaceChildren();
+      for(const id of ['',...names]){
+        const button=btn(id||'전체','',()=>toggleDestroy([...destroyable.values()]
+          .filter(c=>!id||c.species===id).map(c=>c.index)));
+        button.dataset.destroySpecies=id;
+        destroyKinds.append(button);
+      }
+    }
+    for(const b of destroyKinds.children){
+      const id=b.dataset.destroySpecies,indices=id?kinds.get(id):[...destroyable.keys()];
+      const n=indices.filter(i=>destroySelection.has(i)).length;
+      b.disabled=!indices.length;
+      b.setAttribute('aria-pressed',!n?'false':n===indices.length?'true':'mixed');
+    }
+    const tool=shovelProblem();
+    destroyHelp.classList.toggle('warning',!!(error||tool));
+    destroyHelp.textContent=error||tool||(!names.length?'밭에 작물이 없습니다.':
+      '클릭으로 여러 칸 선택 · 우클릭 즉시 파괴'+(reasons.size?' · 회색 작물은 보호됨':''));
+    summary.textContent='';
+    return {reasons};
+  }
+
   function drawCropOptions(species){
     // Keep a missing selection until explicitly cleared, so it never silently expands to all crops.
     const kinds=[...new Set([...species,...selectedCrops])].sort(),key=JSON.stringify(kinds);
@@ -1284,22 +1429,27 @@
     let suppress=false,highlight=null;
     map.addEventListener('pointerover',e=>{
       const c=fromEvent(e);
-      if(view!=='edit'&&c&&!c.walk&&connected())inspectLine.textContent=describePlant(c);
+      if((view==='mutations'||view==='crops')&&c&&!c.walk&&connected())inspectLine.textContent=describePlant(c);
     });
     map.addEventListener('click',e=>{
       if(suppress&&e.detail){suppress=false;return;}
       const c=fromEvent(e);
       if(!connected()||!c||buttons.get(c.key).disabled)return;
+      if(view==='destroy')return toggleDestroy([c.index]);
       if(view==='mutations'){
         if(!mutation||hasReturns){inspectLine.textContent=describePlant(c);return;}
         anchor=c.index;mapDirty=true;paint();
       }else openDetail(c.key);
     });
     map.addEventListener('contextmenu',e=>{
-      if(view!=='crops')return;
+      if(view!=='crops'&&view!=='destroy')return;
       e.preventDefault();e.stopPropagation();
       const c=fromEvent(e);
       if(!c||c.walk||!connected()||buttons.get(c.key).disabled)return;
+      if(view==='destroy'){
+        if(e.button===2&&e.pointerType!=='touch')destroyCrops('single',c.index);
+        return;
+      }
       const stamp=plantStamp(garden()[c.index]);
       if(stamp)moveCrop(c.index,stamp);
     });
@@ -1360,6 +1510,8 @@
     mutate:'M10 4 8 10 2 12l6 2 2 6 2-6 6-2-6-2ZM19 2v6m-3-3h6M19 16v6m-3-3h6',
     crop:'M12 21v-8C5 13 3 9 3 5c6 0 9 3 9 8Zm0 2C12 8 14 4 21 4c0 5-2 8-9 8M6 21h12',
     tools:'M3 5h3m4 0h11M3 12h11m4 0h3M3 19h4m4 0h10M6 3h4v4H6zM14 10h4v4h-4zM7 17h4v4H7z',
+    trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+    check:'M4 12l5 5L20 6',
     plus:'M12 5v14M5 12h14',
     minus:'M5 12h14',
     close:'M6 6l12 12M6 18 18 6'
@@ -1419,15 +1571,18 @@
     const b=buttons.get(c.key), t=tileAt(data,c), plan=config.plan[c.key];
     const unavailable=!data.garden[c.field];
     const type=t?.objectType, kind=t?.crystalType;
-    const grouped=view==='mutations',i=c.index,ids=c.walk?[]:state?.bySlot.get(i)||[];
+    const grouped=view==='mutations',destroy=view==='destroy',i=c.index,ids=c.walk?[]:state?.bySlot?.get(i)||[];
+    const selectable=destroy&&!c.walk&&destroyable.has(i);
+    const checked=selectable&&destroySelection.has(i);
+    const reason=destroy&&!c.walk?state?.reasons.get(i):'';
     const fill=grouped&&ids.length?weatherFill(ids,mutation):'';
     const filtering=grouped&&type==='plant'&&(!!mutation||selectedCrops.size>0);
     const match=filtering&&includesCrop(selectedCrops,t)&&(!mutation||ids.includes(mutation));
     const faded=filtering&&!match;
     const zone=!c.walk&&state?.plan?.covered.has(i),center=zone&&state.plan.zones.includes(i);
-    const home=!c.walk&&state?.homes.has(i),away=!c.walk&&state?.away.has(i);
+    const home=!c.walk&&state?.homes?.has(i),away=!c.walk&&state?.away?.has(i);
     const stamp=[view,type,t?.species,t?.decorId,t?.eggId,kind,plan,unavailable,t?.remainingActiveSeconds===0,
-      ids.join(','),fill,match,faded,zone,center,home,away].join('|');
+      ids.join(','),fill,match,faded,zone,center,home,away,selectable,checked,reason].join('|');
     if(signatures.get(c.key)===stamp)return;
     signatures.set(c.key,stamp);
     let cls='',desc='빈칸',src='',fallback='';
@@ -1446,7 +1601,10 @@
       if(live && (!plan||kind===plan))src=sprite('items',fallback+'Crystal');
       else src=shardSprite(fallback);
     }
-    if(view!=='edit'){
+    if(destroy){
+      b.disabled=!selectable;
+      if(type==='plant')desc=t.species+(reason?' · '+reason:' · 우클릭 즉시 파괴');
+    }else if(view!=='edit'){
       b.disabled=unavailable||c.walk||!state||(!grouped&&(!!plan||home||away||t!=null&&type!=='plant'));
       if(type==='plant')desc=t.species+' · '+(ids.join(' / ')||'변이 없음');
       if(home||away)desc+=' · 원상복구 예약';
@@ -1463,6 +1621,11 @@
     b.setAttribute('aria-label',c.label+' · '+desc);
     b.replaceChildren();
     if(src)b.append(picture(src,fallback));
+    if(selectable)b.setAttribute('aria-pressed',String(checked));else b.removeAttribute('aria-pressed');
+    if(checked){
+      const mark=uiIcon('check');
+      mark.classList.add('crop-check');mark.setAttribute('stroke-width','3.5');b.append(mark);
+    }
   }
   function paint(){
     const online=!!connected();
@@ -1473,7 +1636,7 @@
     if(busy==='plant')badge.textContent='작물 작업 중';
     badge.classList.toggle('off',!online||paused||!config.auto);
     badge.classList.toggle('online',online);
-    const hint=view==='edit'?'칸을 눌러 설치할 도구를 선택하세요.':view==='mutations'?
+    const hint=view==='destroy'?'파괴한 작물은 복구할 수 없습니다.':view==='edit'?'칸을 눌러 설치할 도구를 선택하세요.':view==='mutations'?
       '같은 포기의 열매는 함께 이동합니다.':'담기와 옮겨심기에는 화분이 필요합니다.';
     const message=status||hint;
     if(footer.textContent!==message)footer.textContent=message;
@@ -1482,13 +1645,15 @@
     for(const b of panel.querySelectorAll('.batch button'))b.disabled=!online||!!busy;
     map.inert=dialog.inert=busy==='pickup'||busy==='plant';
     gatherOptions.inert=busy==='plant';
+    destroyOptions.inert=!!busy;
+    destroyOptions.hidden=destroyHelp.hidden=destroyActions.hidden=!online;
     stopBtn.hidden=busy!=='plant';stopBtn.disabled=stopPlants;
     gatherOptions.hidden=inspectLine.hidden=cropHelp.hidden=mutNote.hidden=!online;
     if(!online)summary.textContent='내 밭을 기다리고 있습니다.';
     if(online && mapDirty){
       mapDirty=false;
       buildMap();
-      const state=view==='edit'?null:drawPlants();
+      const state=view==='edit'?null:view==='destroy'?drawDestroy():drawPlants();
       let active=0;
       for(const c of cells.values()){
         drawCell(c,state);
@@ -1496,6 +1661,12 @@
         if(t?.objectType==='crystal' && t.remainingActiveSeconds!==0 && t.crystalType===config.plan[c.key])active++;
       }
       if(view==='edit')summary.textContent='설정 '+Object.keys(config.plan).length+'칸  ·  가동 '+active+'칸';
+    }
+    if(view==='destroy'){
+      destroyStop.hidden=!destroyRunning;destroyStop.disabled=stopPlants;
+      exceptBtn.hidden=destroyBtn.hidden=destroyRunning;
+      destroyBtn.disabled=!online||!!busy||!destroySelection.size||!!shovelProblem();
+      exceptBtn.disabled=destroyBtn.disabled||destroySelection.size>=destroyable.size;
     }
     gatherBtn.disabled=!online||!!busy||!hasMoves;
     returnBtn.disabled=!online||!!busy||!hasReturns;
@@ -1505,7 +1676,7 @@
   function setView(managing){
     panel.classList.toggle('managing',managing);
     panel.dataset.view=view;
-    for(const [key,b] of [['edit',homeTab],['mutations',mutationTab],['crops',cropTab]])
+    for(const [key,b] of [['edit',homeTab],['mutations',mutationTab],['crops',cropTab],['destroy',destroyTab]])
       b.setAttribute('aria-pressed',String(!managing&&view===key));
     board.title=view==='edit'?'빈칸을 눌러 도구 선택 · 분홍색 점선은 설치 대기':'';
     manageTab.setAttribute('aria-pressed',String(managing));
@@ -1728,7 +1899,13 @@
     document.documentElement.append(host);shadow=host.attachShadow({mode:'open'});
     tools=el('div','tools');panel=el('section','panel');panel.hidden=true;
     panel.setAttribute('aria-label','Snail Gem');
-    function hide(){closeDetail();panel.hidden=true;}
+    function hide(){
+      if(view==='destroy'){
+        if(destroyRunning)stopPlants=true;
+        destroySelection.clear();mapDirty=true;
+      }
+      closeDetail();panel.hidden=true;
+    }
     const launch=btn('','',()=>{
       if(visible())hide();else{panel.hidden=false;paint();}
     },'Snail Gem 열기');
@@ -1770,9 +1947,10 @@
     homeTab=btn('수정','',()=>showField('edit'));
     mutationTab=btn('변이','',()=>showField('mutations'));mutationTab.prepend(uiIcon('mutate',19));
     cropTab=btn('작물','',()=>showField('crops'));cropTab.prepend(uiIcon('crop',19));
+    destroyTab=btn('파괴','destroy-tab',()=>showField('destroy'));destroyTab.prepend(uiIcon('trash',19));
     manageTab=btn('관리','',()=>{if(detail?.key!=='manage')openDetail('manage');});
     homeTab.prepend(uiIcon('field',19));manageTab.prepend(uiIcon('tools',19));
-    rail.setAttribute('aria-label','Gem 메뉴');rail.append(homeTab,mutationTab,cropTab,manageTab);
+    rail.setAttribute('aria-label','Gem 메뉴');rail.append(homeTab,mutationTab,cropTab,destroyTab,manageTab);
     workspace=el('div','workspace');workspace.append(rail,body);
     footer=el('span','message');footer.setAttribute('role','status');
     bottom.append(badge,footer);panel.append(head,workspace,bottom);
